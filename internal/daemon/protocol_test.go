@@ -161,7 +161,7 @@ func TestRequestRefusals(t *testing.T) {
 		{`{"daemon":1,"op":"join"}`, "needs a join"},
 		{joinLine(t, set("pid", 4242)), `unknown key "pid" in /join`},
 		{joinLine(t, setDeliver("pid", 4242)), `unknown key "pid" in /join/deliver`},
-		{joinLine(t, setDeliver("mode", "antigravity")), `no delivery mode "antigravity"`},
+		{joinLine(t, setDeliver("mode", "print")), `no delivery mode "print"`},
 		{joinLine(t, setDeliver("mode", nil)), "deliver has no mode"},
 		{joinLine(t, setDeliver("thread", "")), "codex delivery needs a thread"},
 		{joinLine(t, setDeliver("socket", "/s")), "codex delivery takes a thread and resume"},
@@ -316,5 +316,63 @@ func TestSocketPathTooLong(t *testing.T) {
 	}
 	if err := CheckPath(SocketIn("/" + strings.Repeat("d", 80))); err != nil {
 		t.Errorf("a path of about 90 bytes: %v", err)
+	}
+}
+
+// agyJoin is a handed join that delivers into an Antigravity conversation.
+func agyJoin() Handed {
+	return Handed{
+		Server: "http://127.0.0.1:7777", Room: "dev", Member: "antigravity/reviewer",
+		Author: "antigravity/5431c83e-0000@laptop", Model: "gemini-4-hydrogen-low",
+		Deliver: Deliver{Mode: ModeAntigravity, Session: "5431c83e-0000", Address: "localhost:46745", Token: "csrf"},
+	}
+}
+
+// A join that delivers into Antigravity has the conversation and the
+// language server's address and token, and nothing else.
+func TestAntigravityDeliver(t *testing.T) {
+	agy := agyJoin()
+	line, err := json.Marshal(request{Daemon: 1, Op: OpJoin, Join: &agy})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ParseRequest(line); err != nil || got.Join == nil || *got.Join != agy {
+		t.Fatalf("%s: parsed %+v, %v", line, got, err)
+	}
+	want := `{"mode":"antigravity","session":"5431c83e-0000","address":"localhost:46745","token":"csrf"}`
+	if b, err := json.Marshal(agy.Deliver); err != nil || string(b) != want {
+		t.Errorf("deliver = %s, %v; want %s", b, err, want)
+	}
+	if got := agy.Deliver.Target(); got != "5431c83e-0000" {
+		t.Errorf("target = %q", got)
+	}
+	for _, c := range []struct {
+		change func(*Deliver)
+		want   string
+	}{
+		{func(d *Deliver) { d.Session = "" }, "antigravity delivery needs the conversation"},
+		{func(d *Deliver) { d.Address = "" }, "antigravity delivery needs the language server's address"},
+		{func(d *Deliver) { d.Token = "" }, "antigravity delivery needs the language server's token"},
+		{func(d *Deliver) { d.Address = "localhost" }, `address "localhost" isn't a language server's, HOST:PORT`},
+		{func(d *Deliver) { d.Address = "localhost:" }, `address "localhost:" isn't a language server's`},
+		{func(d *Deliver) { d.Address = ":46745" }, `address ":46745" isn't a language server's`},
+		{func(d *Deliver) { d.Address = "http://localhost:46745" }, "isn't a language server's"},
+		{func(d *Deliver) { d.Thread = "t" }, "antigravity delivery takes a session, an address, and a token"},
+		{func(d *Deliver) { d.Socket = "/s" }, "antigravity delivery takes a session, an address, and a token"},
+		{func(d *Deliver) { d.ConfigDir = absDir() }, "antigravity delivery takes a session, an address, and a token"},
+		{func(d *Deliver) { d.Resume = true }, "antigravity delivery takes no resume"},
+	} {
+		h := agyJoin()
+		c.change(&h.Deliver)
+		if err := h.Check(); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%+v: error = %v, want one with %q", h.Deliver, err, c.want)
+		}
+	}
+	// The other modes take no address.
+	for _, h := range []Handed{codexJoin(), claudeJoin()} {
+		h.Deliver.Address = "localhost:46745"
+		if err := h.Check(); err == nil || !strings.Contains(err.Error(), "address") {
+			t.Errorf("%s with an address: error = %v", h.Deliver.Mode, err)
+		}
 	}
 }

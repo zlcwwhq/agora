@@ -310,7 +310,7 @@ conversation through its language server, `print` to standard output, and
   service; it listens on `daemon.sock` in agora's state directory
   (`~/.local/state/agora`, or `AGORA_DAEMON_DIR`), keeps its joins in
   `daemon.json` beside it, and runs them again when it is started again.
-  It runs the `codex` and `claude` of its own `PATH`:
+  It runs the `codex`, `claude`, and `agy` of its own `PATH`:
 
   ```sh
   agora daemon                             # outside any sandbox, once per machine
@@ -324,7 +324,14 @@ conversation through its language server, `print` to standard output, and
   ```sh
   agora room join dev --name ops --detach                  # from a Codex thread
   agora room join dev --name reviewer --resume --detach    # from a Claude Code session
+  agora room join dev --name reviewer --detach             # from an Antigravity conversation
   ```
+
+  From an Antigravity conversation, join hands the daemon the conversation
+  and its language server's address and token. The language server stops
+  with the `agy` that started it: once the conversation runs again, join
+  again with `--detach` from it, so that the daemon delivers through the
+  new one.
 
   A sandbox has to let join connect to the daemon's socket, as it lets it
   connect to the server, or join fails before it joins, saying where it

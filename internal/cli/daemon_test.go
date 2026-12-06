@@ -556,7 +556,7 @@ func TestDetachFails(t *testing.T) {
 		}
 	}
 	e.mustFail(t, 2, "--deliver print isn't for --detach", "room", "join", "dev", "--detach", "--deliver", "print")
-	e.mustFail(t, 1, "auto chose neither: not claude-code: CLAUDE_CODE_MESSAGING_SOCKET isn't set; not codex: the identity's harness isn't codex",
+	e.mustFail(t, 1, "auto chose none of them: not claude-code: CLAUDE_CODE_MESSAGING_SOCKET isn't set; not codex: the identity's harness isn't codex",
 		"room", "join", "dev", "--detach", "--as", "human/alice")
 	e.vars["CLAUDE_CODE_MESSAGING_SOCKET"] = filepath.Join(dir, "cc.sock")
 	e.vars["CLAUDE_CODE_SESSION_ID"] = self
@@ -650,5 +650,85 @@ func TestDetachRefused(t *testing.T) {
 	}
 	if ms := e.members(t); len(ms) != 1 {
 		t.Errorf("members = %+v", ms)
+	}
+}
+
+// An Antigravity conversation that joins with --detach is delivered to
+// through the language server that join handed the daemon, which runs its
+// own agy, never ANTIGRAVITY_AGENTAPI_EXE; status never shows the token.
+// Once the language server is gone, deliveries fail until the conversation
+// joins again with --detach, handing the daemon the one that runs it now.
+func TestDetachAgy(t *testing.T) {
+	poisonProcessEnv(t)
+	e := newEnv(t)
+	e.room(t)
+	dir := e.daemonDir(t)
+	program, runs := fake(t, 0)
+	envPath := filepath.Join(testdir.New(t), "env.json")
+	t.Setenv(envOutEnv, envPath)
+	childEnv := func() map[string]string {
+		t.Helper()
+		var got map[string]string
+		b, err := os.ReadFile(envPath)
+		if err != nil || json.Unmarshal(b, &got) != nil {
+			t.Fatalf("the child's environment: %s, %v", b, err)
+		}
+		return got
+	}
+	d := e.startDaemon(t, withPrograms(program))
+	e.vars["ANTIGRAVITY_CONVERSATION_ID"] = conv
+	e.vars["ANTIGRAVITY_LS_ADDRESS"] = "localhost:46745"
+	e.vars["ANTIGRAVITY_CSRF_TOKEN"] = "csrf-secret"
+	e.vars["ANTIGRAVITY_AGENTAPI_EXE"] = filepath.Join(testdir.New(t), "not-agy")
+
+	e.mustFail(t, 2, "--resume isn't for --deliver antigravity", "room", "join", "dev", "--name", "reviewer", "--detach", "--resume")
+	r := e.run("room", "join", "dev", "--name", "reviewer", "--detach")
+	if r.code != 0 || !strings.Contains(r.err, "agora: the daemon at "+d.socket+" delivers with antigravity to "+conv+"\n") {
+		t.Fatalf("join exited %d: %s", r.code, r.err)
+	}
+	e.waiting(t)
+	e.say(t, "@antigravity/reviewer hello")
+	eventually(t, "marked it delivered", func() bool { return e.cursor(t) == 1 })
+	want := []string{"agentapi", "send-message", "--", conv, news("antigravity/reviewer", "  #1 human/alice: @antigravity/reviewer hello")}
+	if got := runs(); len(got) != 1 || !slices.Equal(got[0], want) {
+		t.Errorf("agy ran with %q, want once with %q", got, want)
+	}
+	if got := childEnv(); got["ANTIGRAVITY_LS_ADDRESS"] != "localhost:46745" || got["ANTIGRAVITY_CSRF_TOKEN"] != "csrf-secret" || got["ANTIGRAVITY_CONVERSATION_ID"] != "" {
+		t.Errorf("agy's environment = %v", got)
+	}
+	for _, args := range [][]string{{"daemon", "status"}, {"daemon", "status", "--json"}} {
+		if out := e.ok(t, args...); strings.Contains(out, "csrf-secret") || !strings.Contains(out, conv) || !strings.Contains(out, "antigravity") {
+			t.Errorf("%v = %q", args, out)
+		}
+	}
+	if js := e.daemonJoins(t); len(js) != 1 || js[0].Deliver != "antigravity" || js[0].Session != conv {
+		t.Errorf("status = %+v", js)
+	}
+	agy := daemon.Deliver{Mode: "antigravity", Session: conv, Address: "localhost:46745", Token: "csrf-secret"}
+	if kept := keptJoins(t, filepath.Join(dir, "daemon.json")); len(kept) != 1 || kept[0].Join.Deliver != agy {
+		t.Errorf("the file: %+v", kept)
+	}
+
+	// The language server is gone: agentapi fails, and the daemon tries
+	// again, until the conversation, running again, joins again.
+	t.Setenv(exitEnv, "1")
+	t.Setenv(stdoutEnv, `{"response":{},"error":"connection refused"}`)
+	e.say(t, "@antigravity/reviewer are you there?")
+	eventually(t, "showed the failure", func() bool {
+		js := e.daemonJoins(t)
+		return len(js) == 1 && strings.Contains(js[0].Error, "connection refused")
+	})
+	e.vars["ANTIGRAVITY_LS_ADDRESS"] = "localhost:50123"
+	e.vars["ANTIGRAVITY_CSRF_TOKEN"] = "csrf-2"
+	e.ok(t, "room", "join", "dev", "--name", "reviewer", "--detach")
+	t.Setenv(exitEnv, "0")
+	t.Setenv(stdoutEnv, "")
+	eventually(t, "delivered through the new language server", func() bool { return e.cursor(t) == 2 })
+	if got := childEnv(); got["ANTIGRAVITY_LS_ADDRESS"] != "localhost:50123" || got["ANTIGRAVITY_CSRF_TOKEN"] != "csrf-2" {
+		t.Errorf("agy's environment = %v", got)
+	}
+	agy.Address, agy.Token = "localhost:50123", "csrf-2"
+	if kept := keptJoins(t, filepath.Join(dir, "daemon.json")); len(kept) != 1 || kept[0].Join.Deliver != agy {
+		t.Errorf("the file: %+v", kept)
 	}
 }

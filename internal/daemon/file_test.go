@@ -91,7 +91,7 @@ func TestFileRefused(t *testing.T) {
 		{`{"daemon": 1, "joins": [], "pid": 1}`, `unknown key "pid"`},
 		{strings.Replace(vs, `"since"`, `"by":"me","since"`, 1), `unknown key "by" in /joins/0`},
 		{strings.Replace(vs, `"thread"`, `"pid":1,"thread"`, 1), `unknown key "pid" in /joins/0/join/deliver`},
-		{strings.Replace(vs, `"codex"`, `"antigravity"`, 1), `no delivery mode "antigravity"`},
+		{strings.Replace(vs, `"codex"`, `"print"`, 1), `no delivery mode "print"`},
 		{strings.Replace(vs, `2026-12-06T10:00:00+01:00`, `yesterday`, 1), `since "yesterday" isn't a time`},
 		{strings.Replace(vs, `}]}`, `},`+vs[strings.Index(vs, `[`)+1:], 1), "a second join of codex/ops"},
 	} {
@@ -111,5 +111,20 @@ func TestFileRefused(t *testing.T) {
 	}
 	if joins, err := Load(path); err != nil || len(joins) != 1 {
 		t.Errorf("the valid file: %+v, %v", joins, err)
+	}
+}
+
+// The file keeps a join that delivers into Antigravity, its token too.
+func TestFileAntigravity(t *testing.T) {
+	path := filepath.Join(testdir.New(t), FileName)
+	joins := []Kept{{Since: "2026-12-06T10:00:00+01:00", Join: agyJoin()}}
+	if err := Save(path, joins); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Load(path); err != nil || len(got) != 1 || got[0] != joins[0] {
+		t.Fatalf("loaded %+v, %v", got, err)
+	}
+	if b, _ := os.ReadFile(path); !strings.Contains(string(b), `"address": "localhost:46745"`) || !strings.Contains(string(b), `"token": "csrf"`) {
+		t.Errorf("the file holds %s", b)
 	}
 }

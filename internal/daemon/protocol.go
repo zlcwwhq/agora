@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -26,8 +27,9 @@ const (
 
 // The delivery modes of a handed join.
 const (
-	ModeCodex      = "codex"
-	ModeClaudeCode = "claude-code"
+	ModeCodex       = "codex"
+	ModeClaudeCode  = "claude-code"
+	ModeAntigravity = "antigravity"
 )
 
 // Handed is a join that agora room join --detach hands the daemon,
@@ -58,12 +60,15 @@ type Key struct {
 func (h Handed) Key() Key { return Key{h.Server, h.Room, h.Member} }
 
 // Deliver says where and how a handed join delivers. Thread is codex's;
-// Session, Socket, Token, and ConfigDir claude-code's; Resume both's.
+// Session, Socket, Token, and ConfigDir claude-code's; Resume both's;
+// Session, the conversation, Address, and Token, the language server's,
+// antigravity's.
 type Deliver struct {
 	Mode      string `json:"mode"`
 	Thread    string `json:"thread"`
 	Session   string `json:"session"`
 	Socket    string `json:"socket"`
+	Address   string `json:"address"`
 	Token     string `json:"token"`
 	ConfigDir string `json:"config_dir"`
 	Resume    bool   `json:"resume"`
@@ -87,12 +92,19 @@ func (d Deliver) MarshalJSON() ([]byte, error) {
 			ConfigDir string `json:"config_dir"`
 			Resume    bool   `json:"resume"`
 		}{d.Mode, d.Session, d.Socket, d.Token, d.ConfigDir, d.Resume})
+	case ModeAntigravity:
+		return json.Marshal(struct {
+			Mode    string `json:"mode"`
+			Session string `json:"session"`
+			Address string `json:"address"`
+			Token   string `json:"token"`
+		}{d.Mode, d.Session, d.Address, d.Token})
 	}
 	return nil, fmt.Errorf("daemon: no delivery mode %q", d.Mode)
 }
 
-// Target returns the session or thread that the join delivers to, as
-// <join>'s session shows it.
+// Target returns the session, thread, or conversation that the join
+// delivers to, as <join>'s session shows it.
 func (d Deliver) Target() string {
 	if d.Mode == ModeCodex {
 		return d.Thread
@@ -144,13 +156,13 @@ func (d Deliver) check() error {
 		switch {
 		case d.Thread == "":
 			return errors.New("codex delivery needs a thread")
-		case d.Session != "" || d.Socket != "" || d.Token != "" || d.ConfigDir != "":
-			return errors.New("codex delivery takes a thread and resume, not session, socket, token, or config_dir")
+		case d.Session != "" || d.Socket != "" || d.Address != "" || d.Token != "" || d.ConfigDir != "":
+			return errors.New("codex delivery takes a thread and resume, not session, socket, address, token, or config_dir")
 		}
 	case ModeClaudeCode:
 		switch {
-		case d.Thread != "":
-			return errors.New("claude-code delivery takes no thread")
+		case d.Thread != "" || d.Address != "":
+			return errors.New("claude-code delivery takes no thread or address")
 		case d.Socket == "" && d.Session == "":
 			return errors.New("claude-code delivery needs a socket or a session")
 		case d.Session != "" && d.ConfigDir == "":
@@ -162,10 +174,26 @@ func (d Deliver) check() error {
 		case d.Token != "" && d.Socket == "":
 			return errors.New("claude-code delivery with a token needs its socket")
 		}
+	case ModeAntigravity:
+		switch {
+		case d.Thread != "" || d.Socket != "" || d.ConfigDir != "":
+			return errors.New("antigravity delivery takes a session, an address, and a token, not thread, socket, or config_dir")
+		case d.Resume:
+			return errors.New("antigravity delivery takes no resume")
+		case d.Session == "":
+			return errors.New("antigravity delivery needs the conversation, session")
+		case d.Address == "":
+			return errors.New("antigravity delivery needs the language server's address")
+		case d.Token == "":
+			return errors.New("antigravity delivery needs the language server's token")
+		}
+		if host, port, err := net.SplitHostPort(d.Address); err != nil || host == "" || port == "" {
+			return fmt.Errorf("address %q isn't a language server's, HOST:PORT", d.Address)
+		}
 	case "":
 		return errors.New("deliver has no mode")
 	default:
-		return fmt.Errorf("no delivery mode %q: this daemon delivers with %s and %s", d.Mode, ModeCodex, ModeClaudeCode)
+		return fmt.Errorf("no delivery mode %q: this daemon delivers with %s, %s, and %s", d.Mode, ModeCodex, ModeClaudeCode, ModeAntigravity)
 	}
 	return nil
 }

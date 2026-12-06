@@ -164,7 +164,7 @@ func (c *ctx) detachJoin(roomID string) error {
 		return err
 	}
 	if d.mode == "print" {
-		return fmt.Errorf("--detach delivers with claude-code or codex, as nobody reads the daemon's standard output, and auto chose neither: %s", d.why)
+		return fmt.Errorf("--detach delivers with claude-code, codex, or antigravity, as nobody reads the daemon's standard output, and auto chose none of them: %s", d.why)
 	}
 	deliver, err := handedDelivery(d)
 	if err != nil {
@@ -227,6 +227,9 @@ func handedDelivery(d delivery) (daemon.Deliver, error) {
 			Mode: daemon.ModeClaudeCode, Session: dd.session, Socket: dd.inbox.Socket, Token: dd.inbox.Token,
 			ConfigDir: dd.configDir, Resume: dd.resume != nil,
 		}, nil
+	case harness.AntigravitySend:
+		// Not the program: the daemon runs its own agy.
+		return daemon.Deliver{Mode: daemon.ModeAntigravity, Session: dd.Conversation, Address: dd.Address, Token: dd.Token}, nil
 	}
 	return daemon.Deliver{}, fmt.Errorf("the daemon can't deliver with %s", d.mode)
 }
@@ -255,7 +258,7 @@ func (c *ctx) runHanded(ctx context.Context, h daemon.Handed, p *daemon.Progress
 }
 
 // handedDeliverer returns the deliverer of a handed join, which runs the
-// daemon's own claude and codex, and says what it does to log.
+// daemon's own claude, codex, and agy, and says what it does to log.
 func (c *ctx) handedDeliverer(d daemon.Deliver, log io.Writer) (harness.Deliverer, error) {
 	switch d.Mode {
 	case daemon.ModeCodex:
@@ -269,6 +272,8 @@ func (c *ctx) handedDeliverer(d daemon.Deliver, log io.Writer) (harness.Delivere
 			cc.resume = &claudeResume{program: c.env.ClaudeProgram, session: d.Session, wait: cmp.Or(c.env.ClaudeResumeWait, time.Minute), log: log}
 		}
 		return cc, nil
+	case daemon.ModeAntigravity:
+		return harness.AntigravitySend{Program: c.env.AgyProgram, Conversation: d.Session, Address: d.Address, Token: d.Token}, nil
 	}
 	return nil, fmt.Errorf("can't deliver with %q", d.Mode)
 }
