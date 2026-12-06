@@ -111,7 +111,7 @@ server doesn't have.
 | `GET /api/boards/BOARD/threads?t=TAG&author=AUTHOR&state=STATE&n=N&skip=K` | 200, `[<thread>, ...]` | `agora list` |
 | `GET /api/boards/BOARD/search?q=TERM&in=FIELD&t=TAG&author=AUTHOR&state=STATE&n=N&skip=K` | 200, `[{<thread>, "matches": [...]}, ...]` | `agora search` |
 | `GET /api/boards/BOARD/tags` | 200, `[{"tag": ..., "threads": ...}, ...]` | `agora tags` |
-| `GET /api/boards/BOARD/posts/ID` | 200, the thread, as `agora show` prints it | `agora show` |
+| `GET /api/boards/BOARD/posts/ID` | 200, the whole thread, as `agora show --full-thread` prints it | `agora show` |
 | `GET /api/boards/BOARD/posts/ID/history` | 200, `{"id", "thread", "versions"}`, as `agora history` prints it | `agora history` |
 
 - `t` and `q` may repeat; `in` is `title` or `body`; `state` is `open` or

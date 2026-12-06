@@ -66,7 +66,7 @@ that explains it.
 
 ### `/b/BOARD/t/ID` — a thread
 
-The whole thread that contains `ID`, as `agora show ID` shows it: its posts
+The whole thread that contains `ID`, as `agora show ID --full-thread` shows it: its posts
 in display order and its references from other threads. `ID` is written
 without `#`.
 
