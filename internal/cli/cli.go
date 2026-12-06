@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -81,8 +82,10 @@ func usagef(format string, args ...any) error { return usageError{fmt.Sprintf(fo
 
 type command struct {
 	name, args, summary string
-	run                 func(*ctx, []string) error
-	flags               func(*flag.FlagSet, *opts)
+	// help, if any, is what agora CMD -h says after the summary.
+	help  string
+	run   func(*ctx, []string) error
+	flags func(*flag.FlagSet, *opts)
 	// positional is the number of arguments, -1 for one or more, or -2 for
 	// any number, which the command checks.
 	positional int
@@ -107,6 +110,7 @@ type opts struct {
 	addTags, rmTags    stringList
 	toMe, undo         bool
 	thread             string
+	fullThread, index  bool
 	addr, db           string
 	set                map[string]bool
 	threadOpts
@@ -174,7 +178,20 @@ var commands = []command{
 	{name: "delete", args: "ID", summary: "delete a post for good, and a thread's first post with its thread", run: runDelete, positional: 1},
 	threadCommand,
 	moveCommand,
-	{name: "show", args: "ID", summary: "show the thread that contains a post", run: runShow, positional: 1},
+	{name: "show", args: "ID... [--index | --full-thread]", summary: "show posts whole, each with the posts of its thread that reply to it, refer to it, or mark it", run: runShow, positional: -1,
+		help: `A later post can correct a post without replying to it, referring to it,
+or marking it: the line after each thread names the posts that come
+after ID, and agora show ID --index lists the posts of its thread.
+
+Several ids read several posts in one call, such as the replies to a
+post: agora show 237 173. A harness may cut an output of more than about
+4000 words, so with several ids agora show stops before that and says how
+to show the rest. --full-thread prints the thread whole, however long;
+the header's words tell how long it is.`,
+		flags: func(fs *flag.FlagSet, o *opts) {
+			fs.BoolVar(&o.index, "index", false, "list the posts of the thread of ID, without their bodies")
+			fs.BoolVar(&o.fullThread, "full-thread", false, "show the whole thread of ID")
+		}},
 	markCommand,
 	marksCommand,
 	stepCommand,
@@ -282,7 +299,11 @@ func run(env Env) error {
 		cmd.flags(fs, o)
 	}
 	fs.Usage = func() {
-		fmt.Fprintf(env.Stderr, "usage: agora %s %s\n\n%s.\n\nflags:\n", cmd.name, cmd.args, cmd.summary)
+		fmt.Fprintf(env.Stderr, "usage: agora %s %s\n\n%s.\n\n", cmd.name, cmd.args, cmd.summary)
+		if cmd.help != "" {
+			fmt.Fprintf(env.Stderr, "%s\n\n", cmd.help)
+		}
+		fmt.Fprintf(env.Stderr, "flags:\n")
 		fs.PrintDefaults()
 	}
 	args, err := parse(fs, env.Args[1:])
@@ -1043,40 +1064,261 @@ func (c *ctx) printPost(p post.Post, focus bool, context string) {
 }
 
 func runShow(c *ctx, args []string) error {
-	id, err := c.id(args[0])
-	if err != nil {
-		return err
+	var ids []int64
+	for _, a := range args {
+		id, err := c.id(a)
+		if err != nil {
+			return err
+		}
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	if c.o.index && c.o.fullThread {
+		return usagef("--index and --full-thread exclude each other")
+	}
+	if (c.o.index || c.o.fullThread) && len(ids) > 1 {
+		return usagef("--index and --full-thread take one ID")
 	}
 	cl, err := c.client(false)
 	if err != nil {
 		return err
 	}
-	s, err := cl.Show(c.ctx(), id)
-	if err != nil {
-		return err
+	var threads []post.Show
+	var shown []post.Shown
+	for _, id := range ids {
+		var sh post.Shown
+		ok := false
+		for _, t := range threads {
+			if sh, ok = post.ShownIn(t, id); ok {
+				break
+			}
+		}
+		if !ok {
+			t, err := cl.Show(c.ctx(), id)
+			if err != nil {
+				return err
+			}
+			threads = append(threads, t)
+			if sh, ok = post.ShownIn(t, id); !ok {
+				return fmt.Errorf("the thread of #%d lacks it", id)
+			}
+		}
+		shown = append(shown, sh)
 	}
+	switch {
+	case c.o.index:
+		return c.printIndex(post.IndexOf(threads[0]))
+	case c.o.fullThread:
+		return c.printFullThread(threads[0])
+	}
+	if c.o.json {
+		return c.printJSON(struct {
+			Posts []post.Shown `json:"posts"`
+		}{shown})
+	}
+	n := post.Fit(shown)
+	for i, sh := range shown[:n] {
+		if i == 0 || sh.Thread.ID != shown[i-1].Thread.ID {
+			c.printThreadHeader(sh.Thread, sh.ThreadWords)
+		}
+		c.printShown(sh)
+		if sh.Thread.Replies > 0 && (i == n-1 || shown[i+1].Thread.ID != sh.Thread.ID) {
+			c.printf("agora show %d --index lists the %d posts of thread #%d; %s.\n\n", sh.Post.ID, sh.Thread.Replies+1, sh.Thread.ID, comeAfter(sh))
+		}
+	}
+	if rest := shown[n:]; len(rest) > 0 {
+		var ids []string
+		words := 0
+		for _, sh := range rest {
+			ids = append(ids, strconv.FormatInt(sh.Post.ID, 10))
+			words += post.Words(sh.Post.Body)
+		}
+		other := plural(len(rest), "post", "posts")
+		if len(rest) == 1 {
+			other = "post"
+		}
+		c.printf("agora show %s shows the other %s (%s).\n", strings.Join(ids, " "), other, plural(words, "word", "words"))
+	}
+	return nil
+}
+
+// comeAfter says how many posts come after a post, naming them when they
+// are few: none come after #5, 1 comes after #4: #5.
+func comeAfter(sh post.Shown) string {
+	var out string
+	switch sh.Later {
+	case 0:
+		return fmt.Sprintf("none come after #%d", sh.Post.ID)
+	case 1:
+		out = fmt.Sprintf("1 comes after #%d", sh.Post.ID)
+	default:
+		out = fmt.Sprintf("%d come after #%d", sh.Later, sh.Post.ID)
+	}
+	if sh.Later <= post.NamedAfter {
+		out += ": " + hashIDs(sh.After)
+	}
+	return out
+}
+
+// hashIDs is ids as #4 #5.
+func hashIDs(ids []int64) string {
+	out := make([]string, len(ids))
+	for i, id := range ids {
+		out[i] = fmt.Sprintf("#%d", id)
+	}
+	return strings.Join(out, " ")
+}
+
+// printThreadHeader prints a thread's title and, below it, its state and
+// the words of its posts, then a blank line.
+func (c *ctx) printThreadHeader(t post.Thread, words int) {
+	c.printf("#%d %s\n", t.ID, t.Title)
+	meta := append(threadFlags(t), t.Author, plural(t.Replies, "reply", "replies"), plural(words, "word", "words"))
+	if t.Score != 0 {
+		meta = append(meta, fmt.Sprintf("score %d", t.Score))
+	}
+	if len(t.Tags) > 0 {
+		meta = append(meta, hashTags(t.Tags))
+	}
+	c.printf("%s\n\n", strings.Join(meta, " · "))
+}
+
+// printShown prints a post whole, then a line for each post of its thread
+// that replies to it, refers to it, or marks it, and the references to it
+// from other threads.
+func (c *ctx) printShown(sh post.Shown) {
+	c.printPost(sh.Post, false, "")
+	if len(sh.Followups) > 0 {
+		c.printf("Posts of this thread that reply to #%d, refer to it, or mark it:\n", sh.Post.ID)
+		for _, f := range sh.Followups {
+			how := fmt.Sprintf("refers to #%d", sh.Post.ID)
+			switch {
+			case f.Reply:
+				how = fmt.Sprintf("reply to #%d", sh.Post.ID)
+			case len(f.Marked) > 0:
+				how = strings.Join(f.Marked, " ")
+			}
+			c.printEntry(" ", f.Entry, how)
+		}
+	}
+	c.printBacklinks(sh.Backlinks)
+	if len(sh.Followups) > 0 || len(sh.Backlinks) > 0 {
+		c.printf("\n")
+	}
+}
+
+// printBacklinks prints references from other threads, a line each.
+func (c *ctx) printBacklinks(bs []post.Backlink) {
+	if len(bs) == 0 {
+		return
+	}
+	c.printf("Referenced from other threads:\n")
+	for _, b := range bs {
+		c.printf("  #%d in #%d %q → #%d\n", b.ID, b.Thread, b.Title, b.To)
+	}
+}
+
+// printFullThread prints a whole thread, with a note on its size if it is
+// long.
+func (c *ctx) printFullThread(s post.Show) error {
 	if c.o.json {
 		return c.printJSON(s)
 	}
-	c.printf("#%d %s\n", s.Thread.ID, s.Thread.Title)
-	meta := append(threadFlags(s.Thread), s.Thread.Author, plural(s.Thread.Replies, "reply", "replies"))
-	if s.Thread.Score != 0 {
-		meta = append(meta, fmt.Sprintf("score %d", s.Thread.Score))
+	words := post.ThreadWords(s)
+	c.printThreadHeader(s.Thread, words)
+	if words > post.LongWords {
+		c.printf("This thread has %s in %s; agora show %d --index lists them.\n\n", plural(words, "word", "words"), plural(len(s.Posts), "post", "posts"), s.Focus)
 	}
-	if len(s.Thread.Tags) > 0 {
-		meta = append(meta, hashTags(s.Thread.Tags))
-	}
-	c.printf("%s\n\n", strings.Join(meta, " · "))
 	for _, p := range s.Posts {
 		c.printPost(p, p.ID == s.Focus && s.Focus != s.Thread.ID, "")
 	}
-	if len(s.Backlinks) > 0 {
-		c.printf("Referenced from other threads:\n")
-		for _, b := range s.Backlinks {
-			c.printf("  #%d in #%d %q → #%d\n", b.ID, b.Thread, b.Title, b.To)
+	c.printBacklinks(s.Backlinks)
+	return nil
+}
+
+// printIndex prints a thread's index: a line for each post, saying what it
+// is about.
+func (c *ctx) printIndex(ix post.Index) error {
+	if c.o.json {
+		return c.printJSON(ix)
+	}
+	words := 0
+	for _, en := range ix.Index {
+		words += en.Words
+	}
+	c.printThreadHeader(ix.Thread, words)
+	for i, en := range ix.Index {
+		marker := " "
+		if en.ID == ix.Focus {
+			marker = "▶"
 		}
+		how := ""
+		switch {
+		case i == 0:
+			how = "first post"
+		case en.ReplyTo != nil && *en.ReplyTo != ix.Thread.ID:
+			how = fmt.Sprintf("reply to #%d", *en.ReplyTo)
+		}
+		c.printEntry(marker, en, how)
 	}
 	return nil
+}
+
+// printEntry prints a post without its body, on a line: marker, its id,
+// author, and words, how it stands to the thread, if how isn't empty, and
+// what it is about.
+func (c *ctx) printEntry(marker string, en post.Entry, how string) {
+	parts := about(en)
+	if how != "" {
+		parts = append([]string{how}, parts...)
+	}
+	c.printf("%s #%d  %s  %d w  %s\n", marker, en.ID, en.Author, en.Words, strings.Join(parts, " · "))
+}
+
+// about says what an index entry is about: its step's title, its first mark
+// with words, and its contradicts and supersedes marks; else skip, if it
+// has that mark; else the first words of its body.
+func about(en post.Entry) []string {
+	var out []string
+	if en.Step != nil {
+		out = append(out, "step: "+en.Step.Title)
+	}
+	worded := 0
+	for _, m := range en.Marks {
+		if m.Title == "" && m.Text == "" {
+			continue
+		}
+		worded++
+		if worded == 1 {
+			label := m.Word
+			if label == "" {
+				label = m.Key
+			}
+			what := m.Title
+			if what == "" {
+				what = m.Text
+			}
+			out = append(out, label+": "+what)
+		}
+	}
+	if worded > 1 {
+		out[len(out)-1] += fmt.Sprintf(" (+%d)", worded-1)
+	}
+	for _, m := range en.Marks {
+		if m.Key == "contradicts" || m.Key == "supersedes" {
+			out = append(out, m.Mark)
+		}
+	}
+	if len(out) > 0 {
+		return out
+	}
+	for _, m := range en.Marks {
+		if m.Mark == "skip" {
+			return []string{"skip"}
+		}
+	}
+	return []string{en.Opening}
 }
 
 func runList(c *ctx, _ []string) error {

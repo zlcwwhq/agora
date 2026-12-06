@@ -118,13 +118,13 @@ func TestMarkCommands(t *testing.T) {
 	}
 
 	// show prints them, with the post.
-	out = e.ok(t, "show", "1")
+	out = e.ok(t, "show", "1", "--full-thread")
 	if !strings.Contains(out, "step: Can it be set?\n") || !strings.Contains(out, "mark: succeed:#2\nmark: cat:pit “The counter lags” — By up to 100 ms (#2).\nmark: cat:pit “Another”\n") ||
 		!strings.Contains(out, "mark: skip — only a notice\n") {
 		t.Errorf("show:\n%s", out)
 	}
 	var show post.Show
-	if e.json(t, &show, "show", "1"); len(show.Posts[2].Marks) != 3 || show.Posts[1].Step == nil || show.Posts[0].Step != nil || show.Posts[0].Marks == nil {
+	if e.json(t, &show, "show", "1", "--full-thread"); len(show.Posts[2].Marks) != 3 || show.Posts[1].Step == nil || show.Posts[0].Step != nil || show.Posts[0].Marks == nil {
 		t.Errorf("show --json = %+v", show)
 	}
 	if out := e.ok(t, "step", "2", "--clear"); !strings.Contains(out, "#2 has no step") {

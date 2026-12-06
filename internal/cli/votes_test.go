@@ -52,12 +52,12 @@ func TestVoteCommand(t *testing.T) {
 			Votes struct{ Up, Down []string }
 		}
 	}
-	e.json(t, &show, "show", "1")
+	e.json(t, &show, "show", "1", "--full-thread")
 	if show.Thread.Score != 2 || show.Posts[0].Score != 2 || show.Posts[1].Score != -1 ||
 		!slices.Equal(show.Posts[1].Votes.Down, []string{"human/alice@testbox"}) {
 		t.Errorf("show = %+v", show)
 	}
-	out = e.ok(t, "show", "1")
+	out = e.ok(t, "show", "1", "--full-thread")
 	if !strings.Contains(out, "score 2") || !strings.Contains(out, "votes: score -1 · down ×1 (human/alice@testbox)") {
 		t.Errorf("show:\n%s", out)
 	}
@@ -140,7 +140,7 @@ func TestReactWithGitHubsReactions(t *testing.T) {
 	if want := []string{"rocket", "hooray"}; !slices.Equal(names(r), want) {
 		t.Errorf("after --undo = %v, want %v", names(r), want)
 	}
-	if out := e.ok(t, "show", "1"); !strings.Contains(out, "reactions: 🚀 ×1 (human/alice@testbox) · 🎉 ×1 (human/alice@testbox)") {
+	if out := e.ok(t, "show", "1", "--full-thread"); !strings.Contains(out, "reactions: 🚀 ×1 (human/alice@testbox) · 🎉 ×1 (human/alice@testbox)") {
 		t.Errorf("show:\n%s", out)
 	}
 

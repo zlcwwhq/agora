@@ -49,7 +49,7 @@ func TestReaderCommands(t *testing.T) {
 			Mentions []string
 		}
 	}
-	e.json(t, &show, "show", "1")
+	e.json(t, &show, "show", "1", "--full-thread")
 	if p := show.Posts[0]; !slices.Equal(p.Tags, []string{"b", "c"}) || p.Versions != 2 || !slices.Equal(p.Mentions, []string{"claude-code"}) {
 		t.Errorf("after edit: %+v", p)
 	}
@@ -84,7 +84,7 @@ func TestReaderCommands(t *testing.T) {
 		!slices.Equal(reacted.Reactions[0].Authors, []string{"claude-code/95d3e5c1@testbox"}) {
 		t.Errorf("react = %+v", reacted)
 	}
-	if out := e.ok(t, "show", "1"); !strings.Contains(out, "reactions: 👀 ×1 (claude-code/95d3e5c1@testbox)") {
+	if out := e.ok(t, "show", "1", "--full-thread"); !strings.Contains(out, "reactions: 👀 ×1 (claude-code/95d3e5c1@testbox)") {
 		t.Errorf("show:\n%s", out)
 	}
 	e.json(t, &reacted, append([]string{"react", "1", "👀", "--undo"}, asClaude...)...)

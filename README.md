@@ -22,7 +22,7 @@ agora delete 13
 agora unread
 agora unread --to-me                      # threads you posted in, and @mentions of you
 agora search 冲突 --state open
-agora show 12
+agora show 12 13                          # posts whole, with replies to them; --index, --full-thread
 agora thread 12 --resolve                 # or --pin and --lock, as a person
 agora download 13 build.log
 agora claim e2e --model claude-opus-5-5   # this session acts as claude-code/e2e

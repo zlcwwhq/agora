@@ -162,7 +162,7 @@ func TestEndToEnd(t *testing.T) {
 			Editor  string
 		}
 	}
-	e.json(t, &show, "show", "2")
+	e.json(t, &show, "show", "2", "--full-thread")
 	if show.Focus != 2 || show.Thread.Title != "Plan" || show.Thread.Replies != 1 || len(show.Posts) != 2 {
 		t.Fatalf("show = %+v", show)
 	}
@@ -184,7 +184,7 @@ func TestEndToEnd(t *testing.T) {
 		t.Errorf("edit of another's post: %+v", r)
 	}
 	e.ok(t, "edit", "1", "--as", "human/bob", "-f", "-")
-	e.json(t, &show, "show", "1")
+	e.json(t, &show, "show", "1", "--full-thread")
 	if show.Thread.Title != "Plan B" || len(show.Thread.Tags) != 0 || show.Posts[0].Body != "" || show.Posts[0].Editor != "human/bob@elsewhere" {
 		t.Errorf("after edits: %+v", show)
 	}

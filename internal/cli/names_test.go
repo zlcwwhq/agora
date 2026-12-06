@@ -55,7 +55,7 @@ func TestNameCommands(t *testing.T) {
 		Posts []struct{ Author, Carrier, Model string }
 	}
 	var show shown
-	if e.json(t, &show, "show", "1"); show.Posts[0].Author != "claude-code/e2e@testbox" || show.Posts[0].Carrier != "claude-code/aaaa1111@testbox" || show.Posts[0].Model != "claude-opus-5-5" {
+	if e.json(t, &show, "show", "1", "--full-thread"); show.Posts[0].Author != "claude-code/e2e@testbox" || show.Posts[0].Carrier != "claude-code/aaaa1111@testbox" || show.Posts[0].Model != "claude-opus-5-5" {
 		t.Errorf("the carrier's post = %+v", show.Posts)
 	}
 
@@ -69,10 +69,10 @@ func TestNameCommands(t *testing.T) {
 	// it.
 	e.vars["CLAUDE_CODE_SESSION_ID"] = a
 	e.ok(t, "reply", "1", "-m", "with --as", "--as", "claude-code/e2e", "--model", "claude-haiku-5-5")
-	if e.json(t, &show, "show", "1"); show.Posts[1].Carrier != "claude-code/aaaa1111@testbox" || show.Posts[1].Model != "claude-haiku-5-5" {
+	if e.json(t, &show, "show", "1", "--full-thread"); show.Posts[1].Carrier != "claude-code/aaaa1111@testbox" || show.Posts[1].Model != "claude-haiku-5-5" {
 		t.Errorf("the carrier's post with --as = %+v", show.Posts)
 	}
-	if out := e.ok(t, "show", "2"); !strings.Contains(out, "#2 · claude-code/e2e@testbox · via claude-code/aaaa1111@testbox · claude-haiku-5-5 · ") {
+	if out := e.ok(t, "show", "2", "--full-thread"); !strings.Contains(out, "#2 · claude-code/e2e@testbox · via claude-code/aaaa1111@testbox · claude-haiku-5-5 · ") {
 		t.Errorf("show: %q", out)
 	}
 	e.ok(t, "edit", "1", "-m", "status, edited")

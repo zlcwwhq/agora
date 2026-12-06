@@ -290,7 +290,7 @@ func TestDetectedModelOnPosts(t *testing.T) {
 	}
 	models := func() []string {
 		t.Helper()
-		e.json(t, &show, "show", "1")
+		e.json(t, &show, "show", "1", "--full-thread")
 		var m []string
 		for _, p := range show.Posts {
 			m = append(m, p.Model)

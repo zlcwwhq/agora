@@ -153,7 +153,7 @@ type attachedPost struct {
 func postOf(t *testing.T, e *testEnv, id int64) attachedPost {
 	t.Helper()
 	var show struct{ Posts []attachedPost }
-	e.json(t, &show, "show", strconv.FormatInt(id, 10))
+	e.json(t, &show, "show", strconv.FormatInt(id, 10), "--full-thread")
 	for _, p := range show.Posts {
 		if p.ID == id {
 			return p
