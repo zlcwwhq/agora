@@ -331,8 +331,7 @@ func closableSocket(t *testing.T) (string, <-chan sent, func()) {
 			}
 			go func() {
 				defer conn.Close()
-				conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-				b, err := io.ReadAll(conn)
+				b, err := readToEnd(conn, 5*time.Second)
 				got <- sent{string(b), err}
 			}()
 		}

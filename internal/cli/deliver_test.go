@@ -164,14 +164,42 @@ func listen(t *testing.T, path string) <-chan sent {
 			}
 			go func() {
 				defer conn.Close()
-				conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-				b, err := io.ReadAll(conn) // returns once the sender closes
+				b, err := readToEnd(conn, 5*time.Second) // returns once the sender closes
 				got <- sent{string(b), err}
 			}()
 		}
 	}()
 	t.Cleanup(func() { l.Close() })
 	return got
+}
+
+// readToEnd reads conn to its end within d, as io.ReadAll with a deadline
+// would, but in tries of 100 ms, each a read of its own: on Windows, a read
+// of a Unix socket that waits when the sender closes is now and then never
+// woken by the end, which a read started after it sees at once (0122).
+func readToEnd(conn net.Conn, d time.Duration) ([]byte, error) {
+	var b []byte
+	buf := make([]byte, 4096)
+	end := time.Now().Add(d)
+	for {
+		try := time.Now().Add(100 * time.Millisecond)
+		if try.After(end) {
+			try = end
+		}
+		if err := conn.SetReadDeadline(try); err != nil {
+			return b, err
+		}
+		n, err := conn.Read(buf)
+		b = append(b, buf[:n]...)
+		switch {
+		case errors.Is(err, io.EOF):
+			return b, nil
+		case errors.Is(err, os.ErrDeadlineExceeded) && time.Now().Before(end):
+			continue
+		case err != nil:
+			return b, err
+		}
+	}
 }
 
 func serveSocket(t *testing.T) (string, <-chan sent) {
