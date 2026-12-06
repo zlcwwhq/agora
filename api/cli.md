@@ -591,9 +591,11 @@ same identity, until the identity no longer carries the member.
   user's own. Anything of the user's that connects to the socket can have
   the daemon deliver as any identity, which the server doesn't check anyway
   (see [Identity](#identity)), into any of the user's Claude Code sessions
-  and Codex threads, and bring them back with `--resume`, running `claude`
-  and `codex` outside whatever sandbox the command that asked runs in: a
-  sandbox that lets its commands connect to the socket lets them do so.
+  and Codex threads, and bring them back with `--resume`, and into the
+  Antigravity conversations of any language server whose address and token
+  it names, running `claude`, `codex`, and `agy` outside whatever sandbox
+  the command that asked runs in: a sandbox that lets its commands connect
+  to the socket lets them do so.
 - A command in a sandbox reaches the daemon only where the sandbox lets it
   connect to the daemon's socket, as it reaches the server only where the
   sandbox lets it connect to the server's address.
@@ -601,9 +603,10 @@ same identity, until the identity no longer carries the member.
   service that the system starts. No command starts it: a daemon that a
   sandboxed command started would run in that sandbox, and stop with the
   command where the sandbox ends what its commands leave running.
-- It runs the `claude` and `codex` that its own `PATH` finds, as a join run
-  where the daemon was started would, not those of the command that handed
-  it the join.
+- It runs the `claude`, `codex`, and `agy` that its own `PATH` finds, as a
+  join run where the daemon was started would, not those of the command
+  that handed it the join, nor the `ANTIGRAVITY_AGENTAPI_EXE` that join
+  would run: a command never names a program for the daemon to run.
 - The daemon never joins: a join that it runs again once it is started
   again, whose identity no longer carries the member, as when another
   session took the member over meanwhile, stops, as join does.
@@ -1493,8 +1496,8 @@ so that join exits once it joined:
    and let a sandbox that join runs in connect to the socket; and if the
    daemon refuses it, as one of another version may. `--deliver print` with
    `--detach` is incorrect usage, and `auto` that would choose `print`
-   fails, with exit status 1, saying why it chose neither `claude-code` nor
-   `codex`: nobody reads the daemon's standard output.
+   fails, with exit status 1, saying why it chose none of `claude-code`,
+   `codex`, and `antigravity`: nobody reads the daemon's standard output.
 2. It joins, as above.
 3. It hands the daemon the join: the server, the room, the member, the
    identity, carrier, and model that its requests carry, `--all`, and where
@@ -1502,7 +1505,9 @@ so that join exits once it joined:
    environment as it does without `--detach`: for `codex`, the thread and
    `--resume`; for `claude-code`, the session's id, the socket and token of
    the session that runs join when it delivers to that session, the
-   directory of Claude Code's session files, and `--resume`. The daemon
+   directory of Claude Code's session files, and `--resume`; for
+   `antigravity`, the conversation, and the address and CSRF token of its
+   language server, but not `ANTIGRAVITY_AGENTAPI_EXE`. The daemon
    keeps the join in its file, starts delivering, and answers. A join of the
    same member of the same room on the same server that the daemon runs is
    replaced: it stops, and the new one starts.
@@ -1532,6 +1537,15 @@ brought back, by `--resume` or by the user, is found at its new socket.
 Without `CLAUDE_CODE_SESSION_ID`, such a session is one that isn't running.
 The daemon's join outlives the session that started it, which is what
 `--resume` needs.
+
+With `--detach`, `antigravity` delivers through the language server whose
+address and token join handed the daemon, `ANTIGRAVITY_LS_ADDRESS` and
+`ANTIGRAVITY_CSRF_TOKEN`, running its own `agy` with them as join would. A
+language server that `agy` started stops with it, and one that runs again
+has another address and token: until then, and until the conversation
+joins the member again with `--detach`, which hands the daemon the
+language server that then runs it and replaces the join, deliveries fail,
+the messages stay unread, and the daemon tries again after the pause.
 
 A join that runs and one that the daemon runs for the same member both
 deliver, so that each envelope arrives twice: joining again without
@@ -1988,12 +2002,14 @@ and empty for a room without messages.
   and `NAME` being `<member>`'s `harness` and `name`, so with the whole
   session of a member that joined without `--name`. `carrier` is the
   identity that carries the member, as it is displayed.
-- `deliver` is `claude-code` or `codex`, and `session` the Claude Code
-  session or the Codex thread that the daemon delivers to, in full:
-  `--session`, else `CLAUDE_CODE_SESSION_ID` or `CODEX_THREAD_ID`, as join
-  found it, and empty when join delivers to the session that ran it and
-  had no `CLAUDE_CODE_SESSION_ID`. `all` and `resume` are join's `--all`
-  and `--resume`. No token is ever shown.
+- `deliver` is `claude-code`, `codex`, or `antigravity`, and `session` the
+  Claude Code session, the Codex thread, or the Antigravity conversation
+  that the daemon delivers to, in full: `--session`, else
+  `CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, or
+  `ANTIGRAVITY_CONVERSATION_ID`, as join found it, and empty when join
+  delivers to the Claude Code session that ran it and had no
+  `CLAUDE_CODE_SESSION_ID`. `all` and `resume` are join's `--all` and
+  `--resume`. No token is ever shown.
 - `since` is when the daemon was handed the join.
 - `delivered` is when it last delivered, and `upto` that delivery's `upto`
   (see `<unread>`): empty and 0 when it hasn't delivered since the daemon

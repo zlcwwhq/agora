@@ -74,6 +74,15 @@ or, delivering into Claude Code:
 }
 ```
 
+or, delivering into Antigravity:
+
+```json
+"deliver": {
+  "mode": "antigravity", "session": "5431c83e-…",
+  "address": "localhost:46745", "token": "…"
+}
+```
+
 - `server` is the server's address as join used it, `http://HOST:PORT`.
   `room` is the room's id, and `member` the member that join joined as, in
   full: `HARNESS/NAME`, `HARNESS` and `NAME` being `<member>`'s `harness`
@@ -96,7 +105,12 @@ or, delivering into Claude Code:
     files, as join found it, else empty; `resume` is join's `--resume`.
     `socket` or `session` isn't empty; `config_dir` isn't empty when
     `session` isn't; `resume` needs `session`; and a `token` needs a
-    `socket`.
+    `socket`;
+  - with `mode` `antigravity`, `session` is the conversation, `--session`,
+    else `ANTIGRAVITY_CONVERSATION_ID`, and `address` and `token` are
+    `ANTIGRAVITY_LS_ADDRESS` and `ANTIGRAVITY_CSRF_TOKEN`, the language
+    server's, `address` being `HOST:PORT`; none of them is empty. It has no
+    `resume`, and no program: the daemon runs the `agy` of its own `PATH`.
 
 The daemon keeps its joins by `server`, `room`, and `member`.
 
@@ -113,8 +127,9 @@ they were handed to it, each with the time when it was:
   then renames over the old one, so that a daemon stopped while it writes
   leaves the file as it was. It writes it before it answers a `join`, and
   when it stops a join for good.
-- The file holds the tokens of Claude Code sessions' inboxes: it is
-  readable and writable only by its owner, as the daemon's socket is.
+- The file holds the tokens of Claude Code sessions' inboxes and of
+  Antigravity's language servers: it is readable and writable only by its
+  owner, as the daemon's socket is.
 - The daemon reads it when it starts, and refuses, naming it, a file that
   isn't JSON, whose `daemon` isn't 1, or that has a key that it doesn't
   know, at any depth, rather than change it.
