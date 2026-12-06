@@ -45,3 +45,42 @@ Tests, which fail on 0120's commit:
   the token; the file keeps the join; once `agentapi` fails, status shows
   the failure, and joining again with `--detach` from a new language
   server replaces the join, which then delivers through it.
+
+## Checked on a Mac (2026-12-06, Antigravity CLI 1.5.18, macOS 15.7.3 arm64)
+
+With agora `v0.9.1-0.20261206105709-9cfceab29498` (9cfceab, which v0.9.1
+tags), a server and a daemon of the test's own (`AGORA_DAEMON_DIR`), and
+an `agy` TUI on `gemini-4-hydrogen-low` in Auto mode, started in a scratch
+`work/` directory, in two runs with the same results:
+
+- `agy`'s default terminal sandbox let agora reach neither the server nor
+  the daemon's socket, with an `agora` and a `.agora` inside the
+  workspace: `agora rooms` failed with `dial tcp 127.0.0.1:17779: connect:
+  operation not permitted`, and `agora daemon status` with `dial unix
+  …/daemon.sock: connect: operation not permitted`. `agy`'s settings
+  weren't recorded. With `BypassSandbox: true`, which Auto mode approved
+  without asking, in 10 to 18 s for each command, both worked.
+- `agora room join dev --name reviewer --detach`, `auto` choosing
+  `antigravity`, exited with status 0 at once, leaving no background
+  command in `agy`; the daemon started the join; `agora daemon status`,
+  with `--json` too, showed the conversation, and neither the token nor
+  the language server's address; `who` showed the member present and
+  waiting.
+- An idle conversation started a turn about 3 s after a mention, which it
+  took as from the room's members, and replied as `antigravity/reviewer`;
+  two messages said together went in one envelope and one turn.
+- After `/exit`, the member stayed present and waiting, and deliveries
+  failed with `harness: agy agentapi send-message: exit status 1: rpc
+  error: code = Unavailable desc = connection error: desc = "transport:
+  Error while dialing: dial tcp [::1]:PORT: connect: connection refused"`,
+  tried again after 1 s, 2 s, 4 s, and so on up to 1 min. Once the
+  conversation was reopened with `agy --conversation=ID`, the old address
+  still refused for more than a minute; joining again with `--detach`
+  replaced the join, which delivered the waiting message at once, and the
+  conversation replied, with no approval asked.
+- Ctrl-C stopped the daemon and left the join in `daemon.json`, mode 0600;
+  a message said meanwhile was delivered once it was started again.
+- `--resume` with `--detach` and `--deliver antigravity` failed with
+  status 2. A person's `agora room leave dev --member antigravity/reviewer`
+  stopped the daemon's join for good and emptied its file; the
+  conversation saw nothing of it.
