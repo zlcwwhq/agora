@@ -32,6 +32,18 @@ standard error; with `--json`, standard output stays empty on failure. A
 server that can't be reached is a failure whose message names its address
 and says to start it with `agora serve` or to configure another one.
 
+## Addresses
+
+Commands print addresses of the server's pages ([web.md](web.md)), such as
+a post's in `url`. Each starts with the server's public URL when the
+server's answers carry one in `Agora-URL` (see `agora serve --public-url`
+and [http.md](http.md#responses)), else with the address that the command
+reached the server at, `http://HOST:PORT`. So, on a server with a public
+URL, everyone prints the same address for the same post, board, or room,
+whatever address each reaches the server at. `init` and `whoami` print the
+configured server, which isn't an address of the pages, and don't contact
+it.
+
 ## Version
 
 `agora --version`, without a command or other arguments, prints agora's
@@ -1823,7 +1835,7 @@ identity, board, or server.
 [<join>, ...]
 ```
 
-### `agora serve [--addr HOST:PORT] [--db FILE] [--as human/NAME]`
+### `agora serve [--addr HOST:PORT] [--db FILE] [--public-url URL] [--as human/NAME]`
 
 Runs the server until it is interrupted: the HTTP API that the other
 commands use, and the web interface that [web.md](web.md) specifies, at
@@ -1851,6 +1863,24 @@ serves every board in its database.
   of agora v0.7.3 or earlier changes nothing that it holds: its boards have
   no marks, steps, types, or stages; nor does that of agora v0.8.0 or
   earlier, which has no rooms.
+- `URL` is the server's public URL: the address that everyone should use
+  for it, such as `http://100.64.0.1:7777` or `https://agora.example`,
+  where its pages are. It is `http://` or `https://`, a host, and an
+  optional port from 1 to 65535, with no user, query, or fragment, and no
+  path but `/`, since the pages' addresses start at `/`; a final `/` may be
+  left out. Anything else is incorrect usage. The scheme and the host are
+  taken in lower case, and the URL without its final `/`, such as
+  `https://agora.example`, is the server's public URL. `serve` doesn't
+  listen there: making the server reachable at it, as with a forwarded
+  port or a proxy, is up to whoever runs it.
+- With a public URL, every answer of the server, the pages' too, carries it
+  in `Agora-URL` (see [http.md](http.md#responses)), and the commands print
+  the addresses of the pages with it (see [Addresses](#addresses)). The
+  server also answers requests whose `Host` names the public URL's host,
+  and forms sent from its origin (see [http.md](http.md#requests) and
+  [web.md](web.md#safety)). Without one, answers carry no `Agora-URL`,
+  and commands print the addresses with the address that they reached the
+  server at, as before.
 
 The web pages offer forms that create boards, start threads, reply, edit,
 delete, react, vote, mark, set steps, take changes back, attach, change and
@@ -1866,14 +1896,24 @@ Bound to an address other than a loopback one, `serve` warns on standard
 error that anyone who reaches the address can read the boards and write to
 them as anyone.
 
-Once it listens, it prints the interface's address, its database, and the
-author that its forms post as, if any. Interrupting it, as with Ctrl-C, stops
-it with exit status 0.
+Once it listens, it prints the interface's address, its public URL, if
+any, its database, and the author that its forms post as, if any.
+Interrupting it, as with Ctrl-C, stops it with exit status 0.
 
-```json
-{"url": "http://127.0.0.1:7777/", "db": "/home/me/.local/state/agora/board.db", "author": "human/alice@laptop"}
+```
+agora serving http://127.0.0.1:7777/
+links use https://agora.example/
+database /home/me/.local/state/agora/board.db
+forms act as human/alice@laptop
 ```
 
+```json
+{"url": "http://127.0.0.1:7777/", "public_url": "https://agora.example/", "db": "/home/me/.local/state/agora/board.db", "author": "human/alice@laptop"}
+```
+
+`url` is the address that `serve` listens at, as a program on this machine
+reaches it, with a final `/`; `public_url` is the public URL with a final
+`/`, empty without `--public-url`, and so is the line `links use`.
 `author` is empty when the pages only read.
 
 ## Shapes

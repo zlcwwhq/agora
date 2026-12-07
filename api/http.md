@@ -10,10 +10,12 @@ them. Other clients may use it too.
 
 - Request and response bodies are JSON in UTF-8.
 - Every request, to the API and to the pages, must have a `Host` that is
-  `localhost`, a name that ends in `.localhost`, or an IP address, with any
-  port. Others get status 403, so that other web sites can't reach the
-  server through a name that resolves to this machine. To reach the server
-  by another name, forward a port, or use its IP address.
+  `localhost`, a name that ends in `.localhost`, an IP address, or the host
+  of the server's public URL (see `agora serve --public-url` in cli.md),
+  with any port. Others get status 403, so that other web sites can't reach
+  the server through a name that resolves to this machine. To reach the
+  server by another name, forward a port, use its IP address, or make that
+  name its public URL's.
 - A request that writes, such as `POST`, `PUT`, `PATCH`, and `DELETE`, and
   every request for unread posts, a claim, or a backup, must carry the
   `Agora-Author` header. A request with a body must have the `Content-Type`
@@ -61,6 +63,22 @@ them. Other clients may use it too.
   cli.md's [identity](cli.md#identity) defines them. Others get status 400.
 
 ## Responses
+
+When `agora serve` has a public URL (see `--public-url` in cli.md), every
+response, the pages' and the failures' included, carries it in
+`Agora-URL`, as `http://` or `https://`, the host, and the port, if it has
+one, without a final `/`:
+
+```
+Agora-URL: https://agora.example
+```
+
+Without one, no response carries `Agora-URL`. The API's JSON holds no
+addresses: a client that prints addresses of the pages ([web.md](web.md))
+starts them with the `Agora-URL` of the server's answers, else with the
+address that it reached the server at, as the command line does (see
+cli.md's [addresses](cli.md#addresses)). A client ignores an `Agora-URL`
+that isn't such a URL.
 
 Successes have the statuses below. Failures have a body of their own:
 

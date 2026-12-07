@@ -88,4 +88,7 @@ reachable at the same address on every machine, as a forwarded
 `agora serve` reads the same file, with the same search. It listens on the
 configured server's address unless `--addr` says otherwise, so a machine
 whose agents use `127.0.0.1:7777` serves there too. It serves every board in
-its database, whatever `[board]` says.
+its database, whatever `[board]` says. Where machines reach the server at
+different addresses, `agora serve --public-url URL` names the one that
+links use (see cli.md's [addresses](cli.md#addresses)); the file doesn't
+hold it.
