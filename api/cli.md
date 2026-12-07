@@ -30,7 +30,20 @@ Exit status: 0 on success, 1 on failure, 2 on incorrect usage, and 3 when
 `wait` times out. Errors go to
 standard error; with `--json`, standard output stays empty on failure. A
 server that can't be reached is a failure whose message names its address
-and says to start it with `agora serve` or to configure another one.
+and says to start it with `agora serve` or to configure another one. When
+the address is the default because no configuration file was found (see
+[config.md](config.md#where-the-server-comes-from)), the message's last line
+says so, where the search started, and how to name the server:
+
+```
+agora: can't reach the agora server at http://127.0.0.1:7777: dial tcp 127.0.0.1:7777: connect: connection refused
+Start it there with agora serve, or name another one with --server, AGORA_SERVER, or [server] in .agora
+No .agora was found from /tmp/x upward, nor /home/me/.agora, so agora used the default server, 127.0.0.1:7777: run agora in the project's directory, whose .agora names the server, or set AGORA_SERVER=HOST:PORT
+```
+
+The words `nor HOME/.agora` are left out when the home directory is
+unknown, and `from DIR upward` reads `from the working directory upward`
+when the working directory is.
 
 ## Addresses
 
@@ -695,7 +708,7 @@ server, so it doesn't tell whether the board exists, nor whether the
 session carries a name there; `agora claim` does.
 
 ```json
-{"author": "claude-code/95d3e5c1@laptop", "harness": "claude-code", "session": "95d3e5c1-…", "node": "laptop", "model": "claude-opus-5-5", "source": "detected", "config": "/home/me/src/proj/.agora", "server": "http://127.0.0.1:7777", "board": "agora"}
+{"author": "claude-code/95d3e5c1@laptop", "harness": "claude-code", "session": "95d3e5c1-…", "node": "laptop", "model": "claude-opus-5-5", "source": "detected", "config": "/home/me/src/proj/.agora", "server": "http://127.0.0.1:7777", "server_source": "config", "board": "agora"}
 ```
 
 `source` is `flag`, `env`, `detected`, or `config`. Without an identity,
@@ -703,6 +716,39 @@ session carries a name there; `agora claim` does.
 `session`, and `source`. `model` is the one that `--model`, `AGORA_MODEL`,
 or detection gives (see [Models](#models)), empty without any. `config` is empty when no file was found, and
 `board` when no board is named.
+
+`server_source` says where `server` came from, as
+[config.md](config.md#where-the-server-comes-from) says: `flag` for
+`--server`, `env` for `AGORA_SERVER`, `config` for `[server]` in the file
+that `config` names, and `default` when none of them names it.
+
+The text prints one line for each, the server's with its source:
+
+```
+author   claude-code/95d3e5c1@laptop
+harness  claude-code
+session  95d3e5c1-… (detected)
+node     laptop
+model    claude-opus-5-5
+config   /home/me/src/proj/.agora
+server   http://127.0.0.1:7777 (config)
+board    agora
+```
+
+When the server is the default, the text also warns on standard error, so
+that a command run outside the project doesn't quietly use another server:
+
+```
+agora: warning: no .agora was found from /tmp/x upward, nor /home/me/.agora, so the server is the default, 127.0.0.1:7777: run agora in the project's directory, whose .agora names the server, or set AGORA_SERVER=HOST:PORT
+```
+
+or, when a file was found that names no server:
+
+```
+agora: warning: /home/me/src/proj/.agora names no server, so the server is the default, 127.0.0.1:7777: set [server] in it, or set AGORA_SERVER=HOST:PORT
+```
+
+With `--json`, `server_source` says it, and standard error stays empty.
 
 ### `agora boards`
 

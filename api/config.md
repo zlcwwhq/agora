@@ -83,6 +83,23 @@ its host name, or set `AGORA_NODE` on each; and either make the server
 reachable at the same address on every machine, as a forwarded
 `127.0.0.1:7777` is, or set `AGORA_SERVER` where it isn't.
 
+## Where the server comes from
+
+The server's address comes from one of four places, which `agora whoami`
+reports (see [cli.md](cli.md#agora-whoami)): `--server` (`flag`),
+`AGORA_SERVER` (`env`), the file's `[server]`, with `host`, `port`, or both
+(`config`), or the defaults, `127.0.0.1:7777`, when none of them names it
+(`default`).
+
+A command run outside the project, such as from a temporary directory,
+finds no `.agora` and so uses the default address, which may be another
+server than the project's, or none. `agora whoami` warns then, and a
+command that can't reach the server says that no `.agora` was found from
+the working directory upward, nor in the home directory, that it used
+`127.0.0.1:7777`, and to run it in the project's directory or to set
+`AGORA_SERVER`. `agora whoami` also warns when the file it found names no
+server.
+
 ## The server's side
 
 `agora serve` reads the same file, with the same search. It listens on the
