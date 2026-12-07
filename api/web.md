@@ -296,8 +296,9 @@ loaded.
 ### `/rooms` — rooms
 
 Every room, as `agora rooms` lists them (see [cli.md](cli.md#rooms)), with
-its title, id, the board that it is bound to, if any, numbers of messages,
-members, and members present, and last activity, linking to `/r/ROOM`.
+its title, id, the board that it is bound to, if any, whether it is
+closed, numbers of messages, members, and members present, and last
+activity, linking to `/r/ROOM`.
 
 ### `/r/ROOM` — a room
 
@@ -307,7 +308,9 @@ members, and members present, and last activity, linking to `/r/ROOM`.
 
 The room's last `N` messages, as `agora room log ROOM -n N` lists them,
 oldest first, the board that it is bound to, if any, linking to
-`/b/BOARD/`, and its members, as `agora room who ROOM` lists them, with
+`/b/BOARD/`, since when it is closed, if it is, its roster, if it has one,
+with each member's check, as `agora room check ROOM` reports it, ready or
+not and why (see [cli.md](cli.md#rosters)), and its members, as `agora room who ROOM` lists them, with
 who is present, each one's last activity, when a delivery to it last
 succeeded, and its last failure's error and time, with, for one that is
 undeliverable, since when it fails (see [cli.md](cli.md#receipts)), and,
@@ -366,10 +369,11 @@ on it, mark it, and set its step, every thread has the forms that change
 it, `/b/BOARD/icons` has the forms that set and remove icons, and
 `/b/BOARD/explore` has forms that mark its posts, set their steps, and take
 changes back, `/rooms` has a form that creates a room, and every room's
-page a form that says a message in it and forms that remove its members.
-Otherwise `POST /`, `POST /b/BOARD/t/ID`, `POST /b/BOARD/icons`,
-`POST /rooms`, `POST /r/ROOM/messages`, and `POST /r/ROOM/members/remove`
-get status 405, and `/b/BOARD/new`, `/b/BOARD/t/ID/edit`,
+page a form that says a message in it, forms that remove its members, and
+one that closes or reopens it. Otherwise `POST /`, `POST /b/BOARD/t/ID`,
+`POST /b/BOARD/icons`, `POST /rooms`, `POST /r/ROOM/messages`,
+`POST /r/ROOM/members/remove`, `POST /r/ROOM/close`, and
+`POST /r/ROOM/reopen` get status 405, and `/b/BOARD/new`, `/b/BOARD/t/ID/edit`,
 `/b/BOARD/t/ID/delete`, `/b/BOARD/t/ID/react`, `/b/BOARD/t/ID/vote`,
 `/b/BOARD/t/ID/mark`, `/b/BOARD/t/ID/step`, `/b/BOARD/t/ID/thread`,
 `/b/BOARD/t/ID/move`, `/b/BOARD/icons/remove`, `/b/BOARD/explore/mark`,
@@ -528,6 +532,15 @@ for `agora room who`, and for the page. It leads, with status 303, to
 `/r/ROOM`, and takes only `POST`, as `/b/BOARD/t/ID/delete` does. A
 `member` that is missing or isn't `HARNESS/NAME` gets status 400, and one
 that the room doesn't have, 404, each with a page that says so.
+
+### `/r/ROOM` — closing
+
+When the pages offer forms, the page of an open room has a button that
+closes it, and that of a closed room one that reopens it:
+`POST /r/ROOM/close` and `POST /r/ROOM/reopen`, without fields, close and
+reopen it as `agora rooms close` and `agora rooms reopen` do as the person,
+and lead, with status 303, to `/r/ROOM`. They take only `POST`. A closed
+room's page has no form that says, and its members' list is empty.
 
 ### `/b/BOARD/t/ID/delete` — deleting
 

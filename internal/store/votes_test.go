@@ -243,7 +243,7 @@ func TestUpgradeFromV07(t *testing.T) {
 	if got != want {
 		t.Errorf("upgraded schema:\n%s\nnew schema:\n%s", got, want)
 	}
-	if !strings.Contains(got, "version 10\n") || !strings.Contains(got, "table votes\n") {
+	if !strings.Contains(got, "version 11\n") || !strings.Contains(got, "table votes\n") {
 		t.Errorf("the upgraded database lacks votes:\n%s", got)
 	}
 

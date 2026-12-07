@@ -10,7 +10,7 @@
 -- agora v0.7.3, upgrade-6.sql, version 7, of agora v0.8.0, upgrade-7.sql,
 -- and version 8, of agora v0.9.0 to v0.9.2, upgrade-8.sql. Columns that a
 -- version added come last in their tables, where its upgrade adds them.
-PRAGMA user_version = 10;
+PRAGMA user_version = 11;
 
 CREATE TABLE boards (
 	id      TEXT PRIMARY KEY,         -- ^[a-z][a-z0-9-]{0,31}$
@@ -335,9 +335,18 @@ CREATE TABLE rooms (
 	node    TEXT NOT NULL,
 	last_n  INTEGER NOT NULL DEFAULT 0, -- the highest message id given, never lowered
 	idem    TEXT UNIQUE,                -- the key of the request with a nonce that created it; NULL without one
-	board   TEXT REFERENCES boards (id) -- the board that it is bound to; NULL if none
+	board   TEXT REFERENCES boards (id), -- the board that it is bound to; NULL if none
+	closed  TEXT NOT NULL DEFAULT ''     -- RFC 3339, when it was closed; empty while it is open
 );
 CREATE INDEX rooms_board ON rooms (board);
+
+-- Rooms' rosters: the members that each expects, in their order, by rowid.
+CREATE TABLE room_roster (
+	room    TEXT NOT NULL REFERENCES rooms (id),
+	harness TEXT NOT NULL,
+	name    TEXT NOT NULL,
+	PRIMARY KEY (room, harness, name)
+);
 
 -- Messages are identified by their room and n, their id in it, from 1; pk
 -- only ties the tables together. They are never edited or deleted. The
