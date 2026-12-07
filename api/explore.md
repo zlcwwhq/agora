@@ -211,6 +211,10 @@ no effect now may have one once another mark or post is there.
 - every mark but `cat` and `skip` of a post that is in no step, and not
   among these already.
 
+`assignee` and `due` are neither on the map nor in this list: they say whose
+a post's work is and by when, not what the exploration found (see
+[cli.md](cli.md#assignments)).
+
 A `succeed` whose origin is said already isn't in it.
 
 ## Looking back
@@ -260,8 +264,8 @@ the name of who imports it, as one change (see `<change>` in
 
 - What the board has is **kept** as it is: a type or a stage with the same
   id; a step of the same post; the same mark (see [cli.md](cli.md#marks)),
-  whatever its sentence; and another `part`, `stage`, `status`, or `skip` of
-  the post.
+  whatever its sentence; and another `part`, `stage`, `status`, `due`, or
+  `skip` of the post.
 - What the board had and has no more is **withheld**, so that importing
   again doesn't undo what people corrected: a type or a stage with the same
   id, the same mark, and a step of the same post, that ended and that

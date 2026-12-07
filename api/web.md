@@ -264,6 +264,35 @@ drawing, too. It does this:
 - Motion is left out where the system asks for less of it, and the colors
   follow its light and dark scheme.
 
+### `/b/BOARD/status` — the work
+
+| Parameter | Meaning |
+|---|---|
+| `assignee` | only the posts with an `assignee` of this value, as `agora status --assignee` |
+| `all` | `1`: also the posts whose work is finished, as `--all` |
+
+The board's assigned work, as `agora status` lists it (see
+[cli.md](cli.md#assignments)), for a person to watch instead of reading
+progress reports. Every page of a board links to it as Work. Each post's
+row links to it, `/b/BOARD/t/ID#ID`, shows its title, or its body's
+opening, its author, its state, an overdue one marked as such, its `due`,
+as a time and how long until or since it, its thread's state, and its
+version, with when it was last edited, and then:
+
+- each assignee, linking to the threads that it started, as the board's
+  page does, with its replies, each linking to its post, and its last
+  activity, what it was, and when;
+- its reviews, each linking to its post, with its author, when it was
+  written, and the version that it reviewed, marked when the post changed
+  since;
+- the votes cast on an earlier version, when there are.
+
+Each assignee's value links to the same page with `assignee` set to it, and
+the page links to itself with and without `all`. An `assignee` that isn't
+an identity, or an `all` other than `1`, gets status 400 and a page that
+explains it. The page runs no scripts: it shows the work as of when it is
+loaded.
+
 ### `/rooms` — rooms
 
 Every room, as `agora rooms` lists them (see [cli.md](cli.md#rooms)), with

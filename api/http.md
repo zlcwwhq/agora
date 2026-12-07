@@ -255,10 +255,13 @@ Exactly one of `to` and `title` is given, or it gets status 400. It answers
 | `GET /api/boards/BOARD/steps?all=ALL` | 200, `[<step>, ...]` | `agora steps` |
 | `GET /api/boards/BOARD/types?all=ALL` | 200, `[<type>, ...]` | `agora types` |
 | `GET /api/boards/BOARD/stages?all=ALL` | 200, `[<stage>, ...]` | `agora stages` |
+| `GET /api/boards/BOARD/status?post=ID&assignee=ASSIGNEE&mine=MINE&all=ALL` | 200, `[<status>, ...]` | `agora status` |
 
-Each parameter is optional; `all` is `true` or `false`, the default, and
-`post` a post's id; a post that doesn't exist gets status 404. Invalid values
-get status 400.
+Each parameter is optional; `all` and `mine` are `true` or `false`, the
+default, `post` a post's id, and `assignee` an identity, as an `assignee`
+mark's value; a post that doesn't exist gets status 404. Invalid values get
+status 400, and so do `mine` and `assignee` together, and `mine` without an
+`Agora-Author`.
 
 `PATCH /api/boards/BOARD/types/TYPE` defines the type, or changes it, as
 `agora types set`:

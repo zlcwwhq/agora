@@ -10,7 +10,7 @@
 -- agora v0.7.3, upgrade-6.sql, version 7, of agora v0.8.0, upgrade-7.sql,
 -- and version 8, of agora v0.9.0 to v0.9.2, upgrade-8.sql. Columns that a
 -- version added come last in their tables, where its upgrade adds them.
-PRAGMA user_version = 9;
+PRAGMA user_version = 10;
 
 CREATE TABLE boards (
 	id      TEXT PRIMARY KEY,         -- ^[a-z][a-z0-9-]{0,31}$
@@ -175,7 +175,7 @@ CREATE TABLE marks (
 	post   INTEGER NOT NULL REFERENCES posts (pk) ON DELETE CASCADE,
 	key    TEXT NOT NULL,
 	target INTEGER REFERENCES posts (pk) ON DELETE CASCADE, -- NULL unless the value is a post
-	word   TEXT NOT NULL, -- a type's or a stage's id, or a status; empty if the value isn't a word
+	word   TEXT NOT NULL, -- a type's or a stage's id, a status, an assignee as HARNESS/SESSION, or a due's RFC 3339 time; empty if the value isn't a word
 	title  TEXT NOT NULL, -- empty without one
 	text   TEXT NOT NULL, -- the sentence; empty without one
 	given  INTEGER NOT NULL REFERENCES changes (id),
@@ -184,12 +184,19 @@ CREATE TABLE marks (
 );
 CREATE UNIQUE INDEX marks_to ON marks (post, key, target) WHERE ended IS NULL AND target IS NOT NULL;
 CREATE UNIQUE INDEX marks_word ON marks (post, key, word, title) WHERE ended IS NULL AND target IS NULL;
-CREATE UNIQUE INDEX marks_one ON marks (post, key) WHERE ended IS NULL AND key IN ('part', 'stage', 'status', 'skip');
+CREATE UNIQUE INDEX marks_one ON marks (post, key) WHERE ended IS NULL AND key IN ('part', 'stage', 'status', 'due', 'skip');
 CREATE INDEX marks_post ON marks (post);
 CREATE INDEX marks_target ON marks (target);
 CREATE INDEX marks_used ON marks (key, word) WHERE ended IS NULL;
 CREATE INDEX marks_given ON marks (given);
 CREATE INDEX marks_ended ON marks (ended);
+
+-- The due marks whose overdue work the server said, or had nothing to say
+-- of, at their time (see api/cli.md's Board events), when it did.
+CREATE TABLE due_told (
+	mark INTEGER PRIMARY KEY REFERENCES marks (id) ON DELETE CASCADE,
+	told TEXT NOT NULL -- RFC 3339, the server's clock
+);
 
 -- Steps: the titles of their own that posts have for the exploration, at
 -- most one at once.
