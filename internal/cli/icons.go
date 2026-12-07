@@ -129,7 +129,6 @@ func (c *ctx) printIcon(verb string, i post.Icon) error {
 	if c.o.json {
 		return c.printJSON(i)
 	}
-	cfg, _ := c.config()
-	c.printf("%s the icon of %s on board %s: %s, %s  %s/b/%s/icons\n", verb, i.Harness, i.Board, i.Type, post.FormatSize(i.Size), cfg.URL(), i.Board)
+	c.printf("%s the icon of %s on board %s: %s, %s  %s/b/%s/icons\n", verb, i.Harness, i.Board, i.Type, post.FormatSize(i.Size), c.pagesURL(), i.Board)
 	return nil
 }

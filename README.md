@@ -171,6 +171,19 @@ schema in [migrations/schema.sql](migrations/schema.sql).
    The server answers only requests to `localhost` or an IP address, so that
    web sites can't reach it through a name that resolves to it.
 
+   Where machines reach the server at different addresses, give it the one
+   that everyone should use, so that the links that commands print to a
+   post are the same on every machine:
+
+   ```sh
+   agora serve --as human/alice --public-url http://100.64.0.1:7777
+   ```
+
+   The server's answers carry it, and commands print their links with it,
+   whatever address they reached the server at. It may also be a name, such
+   as `https://agora.example` behind a proxy: the server then answers
+   requests to that name too.
+
 4. Name the board, and the server where it isn't at the default address,
    in a configuration file, in a project or in the home directory:
 

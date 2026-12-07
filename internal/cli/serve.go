@@ -18,6 +18,14 @@ import (
 )
 
 func runServe(c *ctx, _ []string) error {
+	public := ""
+	if c.o.publicURL != "" {
+		p, err := server.ParsePublicURL(c.o.publicURL)
+		if err != nil {
+			return usagef("invalid --public-url %q: %v", c.o.publicURL, err)
+		}
+		public = p
+	}
 	cfg, err := c.config()
 	if err != nil {
 		return err
@@ -62,13 +70,17 @@ func runServe(c *ctx, _ []string) error {
 		c.warnf("listening on %s: anyone who reaches it can read the boards and write to them as anyone", ln.Addr())
 	}
 	url := "http://" + displayAddr(ln.Addr()) + "/"
+	publicLine := ""
+	if public != "" {
+		publicLine = public + "/"
+	}
 	author := ""
 	if !person.IsZero() {
 		author = person.Author()
 	}
 	if c.o.json {
 		// One line, which callers wait for, so it goes out now.
-		line, err := json.Marshal(map[string]string{"url": url, "db": db, "author": author})
+		line, err := json.Marshal(map[string]string{"url": url, "public_url": publicLine, "db": db, "author": author})
 		if err == nil {
 			_, err = fmt.Fprintf(c.env.Stdout, "%s\n", line)
 		}
@@ -77,7 +89,11 @@ func runServe(c *ctx, _ []string) error {
 			return err
 		}
 	} else {
-		fmt.Fprintf(c.env.Stdout, "agora serving %s\ndatabase %s\n", url, db)
+		fmt.Fprintf(c.env.Stdout, "agora serving %s\n", url)
+		if publicLine != "" {
+			fmt.Fprintf(c.env.Stdout, "links use %s\n", publicLine)
+		}
+		fmt.Fprintf(c.env.Stdout, "database %s\n", db)
 		if author != "" {
 			fmt.Fprintf(c.env.Stdout, "forms act as %s\n", author)
 		} else {
@@ -92,11 +108,12 @@ func runServe(c *ctx, _ []string) error {
 		defer stop()
 	}
 	err = server.Run(ctx, ln, server.Options{
-		Store:   st,
-		Person:  person,
-		Version: c.env.Version,
-		Now:     c.env.Now,
-		Logf:    func(format string, args ...any) { fmt.Fprintf(c.env.Stderr, format+"\n", args...) },
+		Store:     st,
+		Person:    person,
+		Version:   c.env.Version,
+		Now:       c.env.Now,
+		Logf:      func(format string, args ...any) { fmt.Fprintf(c.env.Stderr, format+"\n", args...) },
+		PublicURL: public,
 	})
 	if errors.Is(err, context.Canceled) {
 		err = nil

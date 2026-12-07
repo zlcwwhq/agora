@@ -117,8 +117,7 @@ func runRooms(c *ctx, args []string) error {
 		if err != nil {
 			return err
 		}
-		cfg, _ := c.config()
-		url := cfg.URL() + "/r/" + r.ID
+		url := c.pagesURL() + "/r/" + r.ID
 		if c.o.json {
 			return c.printJSON(map[string]string{"id": r.ID, "title": r.Title, "url": url})
 		}

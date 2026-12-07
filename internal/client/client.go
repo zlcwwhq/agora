@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/zlcwwhq/agora/internal/post"
@@ -34,7 +35,10 @@ type Client struct {
 	// for a room's requests, the member that another identity took from
 	// this one, as an answer's Agora-Displaced last said, or empty.
 	Displaced string
-	HTTP      *http.Client
+	// Public is the server's public URL, as an answer's Agora-URL last
+	// said, without a final /, or empty.
+	Public string
+	HTTP   *http.Client
 }
 
 // New returns a client of the server at base, on board.
@@ -113,7 +117,32 @@ func (c *Client) send(ctx context.Context, hc *http.Client, method, path string,
 	if d := resp.Header.Get("Agora-Displaced"); d != "" {
 		c.Displaced = d
 	}
+	if p := publicURL(resp.Header.Get("Agora-URL")); p != "" {
+		c.Public = p
+	}
 	return resp, nil
+}
+
+// publicURL returns the public URL that an Agora-URL header carries, without
+// a final /, or empty if it isn't http:// or https://, a host, and a port
+// from 1 to 65535, if any.
+func publicURL(v string) string {
+	if v == "" || strings.ContainsAny(v, "?# \t") {
+		return ""
+	}
+	u, err := url.Parse(v)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Opaque != "" || u.User != nil ||
+		u.Hostname() == "" || (u.Path != "" && u.Path != "/") {
+		return ""
+	}
+	if p := u.Port(); p != "" {
+		if n, err := strconv.Atoi(p); err != nil || n < 1 || n > 65535 {
+			return ""
+		}
+	} else if strings.HasSuffix(u.Host, ":") {
+		return ""
+	}
+	return strings.TrimSuffix(v, "/")
 }
 
 // answer decodes a JSON answer into out, or returns the error that it

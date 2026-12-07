@@ -112,6 +112,7 @@ type opts struct {
 	thread             string
 	fullThread, index  bool
 	addr, db           string
+	publicURL          string
 	set                map[string]bool
 	threadOpts
 	nameOpts
@@ -232,10 +233,11 @@ the header's words tell how long it is.`,
 	roomCommand,
 	daemonCommand,
 	backupCommand,
-	{name: "serve", args: "[--addr HOST:PORT] [--db FILE] [--as human/NAME]", summary: "run the server of the boards: the API and the web pages", run: runServe,
+	{name: "serve", args: "[--addr HOST:PORT] [--db FILE] [--public-url URL] [--as human/NAME]", summary: "run the server of the boards: the API and the web pages", run: runServe,
 		flags: func(fs *flag.FlagSet, o *opts) {
 			fs.StringVar(&o.addr, "addr", "", "listen on `HOST:PORT`; default the configured server; port 0 picks a free port")
 			fs.StringVar(&o.db, "db", "", "the board's database `FILE`; default board.db in agora's state directory")
+			fs.StringVar(&o.publicURL, "public-url", "", "the `URL` that everyone should use for the server, such as https://agora.example, which links use")
 		}},
 }
 
@@ -673,10 +675,23 @@ func (c *ctx) warnf(format string, args ...any) {
 	fmt.Fprintf(c.env.Stderr, "agora: warning: "+format+"\n", args...)
 }
 
+// pagesURL returns the address that the server's pages start at: its public
+// URL, as its latest answer to this command said, else the configured
+// server's address.
+func (c *ctx) pagesURL() string {
+	for i := len(c.clients) - 1; i >= 0; i-- {
+		if p := c.clients[i].Public; p != "" {
+			return p
+		}
+	}
+	cfg, _ := c.config()
+	return cfg.URL()
+}
+
 // postURL returns a post's address in the server's pages.
 func (c *ctx) postURL(thread, id int64) string {
 	cfg, _ := c.config()
-	return fmt.Sprintf("%s/b/%s/t/%d#%d", cfg.URL(), cfg.Board, thread, id)
+	return fmt.Sprintf("%s/b/%s/t/%d#%d", c.pagesURL(), cfg.Board, thread, id)
 }
 
 func runInit(c *ctx, _ []string) error {
@@ -820,8 +835,7 @@ func runBoards(c *ctx, args []string) error {
 		if err != nil {
 			return err
 		}
-		cfg, _ := c.config()
-		url := cfg.URL() + "/b/" + b.ID + "/"
+		url := c.pagesURL() + "/b/" + b.ID + "/"
 		if c.o.json {
 			return c.printJSON(map[string]string{"id": b.ID, "title": b.Title, "url": url})
 		}

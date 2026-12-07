@@ -139,7 +139,7 @@ func (p *pages) handle(hs handlers) http.HandlerFunc {
 			p.fail(w, r, http.StatusMethodNotAllowed, msg)
 			return
 		}
-		if r.Method == http.MethodPost && !strings.EqualFold(r.Header.Get("Origin"), "http://"+r.Host) {
+		if origin := r.Header.Get("Origin"); r.Method == http.MethodPost && !strings.EqualFold(origin, "http://"+r.Host) && !p.s.public.sentFrom(origin) {
 			p.fail(w, r, http.StatusForbidden, "This form didn't come from these pages: load the page again and send it from there.")
 			return
 		}

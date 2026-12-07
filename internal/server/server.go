@@ -60,6 +60,9 @@ type Options struct {
 	RoomHold time.Duration
 	// Logf reports failures of the server itself, such as the database's.
 	Logf func(format string, args ...any)
+	// PublicURL is the server's public URL, as ParsePublicURL returns it,
+	// which every answer carries in Agora-URL, or empty for none.
+	PublicURL string
 }
 
 // maxBody bounds request bodies.
@@ -67,7 +70,8 @@ const maxBody = 1 << 20
 
 type server struct {
 	Options
-	pages *pages
+	pages  *pages
+	public publicURL
 }
 
 // New returns the server's handler.
@@ -78,7 +82,7 @@ func New(o Options) http.Handler {
 	if o.Logf == nil {
 		o.Logf = func(string, ...any) {}
 	}
-	s := &server{Options: o}
+	s := &server{Options: o, public: newPublicURL(o.PublicURL)}
 	mux := http.NewServeMux()
 	s.routeAPI(mux)
 	s.pages = newPages(s)
@@ -117,10 +121,14 @@ func Run(ctx context.Context, ln net.Listener, o Options) error {
 	}
 }
 
-// guard refuses requests whose Host isn't allowed, and bounds bodies.
+// guard refuses requests whose Host isn't allowed, and bounds bodies. Every
+// answer carries the public URL, if any.
 func (s *server) guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !AllowedHost(r.Host) {
+		if s.public.url != "" {
+			w.Header().Set("Agora-URL", s.public.url)
+		}
+		if !AllowedHost(r.Host) && !s.public.allows(r.Host) {
 			msg := "agora answers only requests to localhost or an IP address, not " + r.Host +
 				": forward a port, or use the server's IP address"
 			if strings.HasPrefix(r.URL.Path, "/api/") {
