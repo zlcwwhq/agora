@@ -1,6 +1,9 @@
 package post
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // Rooms, apart from boards, as api/cli.md's Rooms says: their shapes, and
 // the rules that need no database.
@@ -8,6 +11,16 @@ import "strings"
 // All is the harness that @all names, every member of a room, which rooms
 // therefore refuse as an identity's.
 const All = "all"
+
+// Agora is the harness of the messages that the server says in a room
+// itself, which rooms therefore refuse as an identity's; their kinds are
+// their sessions, as api/cli.md's The server's messages says.
+const (
+	Agora         = "agora"
+	KindDelivery  = "delivery"
+	KindBoard     = "board"
+	MaxErrorChars = 500
+)
 
 // MaxRoomUnread is the most messages that an answer for unread messages of a
 // room holds; MaxEarlier the most earlier messages that come with them.
@@ -38,8 +51,11 @@ func NoRoom(room string) error {
 // CheckRoomIdentity returns an error of kind Invalid if rooms refuse who,
 // whose harness is all, which @all names.
 func CheckRoomIdentity(who Identity) error {
-	if who.Harness == All {
+	switch who.Harness {
+	case All:
 		return Errorf(Invalid, "rooms refuse the harness %s, which @%s names: every member of a room", All, All)
+	case Agora:
+		return Errorf(Invalid, "rooms refuse the harness %s, which the server's own messages are said as", Agora)
 	}
 	return nil
 }
@@ -164,12 +180,28 @@ func hasMember(members []MemberKey, k MemberKey) bool {
 
 // ForMember reports whether a message by author with mentions is one of the
 // member k's unread ones, past its cursor: one that reaches it, or, with
-// all, any message but its own.
+// all, any message but its own. A message of the server's, whose author's
+// harness is Agora, is for the members that its mentions name exactly, with
+// all or without, as api/cli.md's The server's messages says.
 func ForMember(author MemberKey, mentions []Mention, k MemberKey, members []MemberKey, all bool) bool {
+	if author.Harness == Agora {
+		return slices.Contains(mentions, Mention{Harness: k.Harness, Session: k.Name})
+	}
 	if all {
 		return author != k
 	}
 	return Reaches(author, mentions, k, members)
+}
+
+// OneLine returns a failure's error as the server keeps it, as api/cli.md's
+// Receipts says: each run of white space a single space, without leading and
+// trailing ones, and cut to MaxErrorChars characters, the last being "…".
+func OneLine(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > MaxErrorChars {
+		s = string(r[:MaxErrorChars-1]) + "…"
+	}
+	return s
 }
 
 // ParseMention parses a mention as Mention.String writes it.
@@ -216,9 +248,21 @@ type Message struct {
 	Model   string `json:"model"`
 	Created string `json:"created"`
 	Body    string `json:"body"`
-	// Mentions are the body's, as Mention.String writes them, all for @all.
+	// Mentions are the body's, as Mention.String writes them, all for @all,
+	// or, for a message of the server's, the members that it is for, each
+	// HARNESS/NAME in full.
 	Mentions []string `json:"mentions"`
+	// Kind is empty for what a member or an identity said, else
+	// KindDelivery or KindBoard; Board, Post, and Version say what a board
+	// event is about.
+	Kind    string `json:"kind"`
+	Board   string `json:"board"`
+	Post    *int64 `json:"post"`
+	Version *int64 `json:"version"`
 }
+
+// Server reports whether the server said the message itself.
+func (m Message) Server() bool { return m.Harness == Agora }
 
 // NewMessage asks to say a message.
 type NewMessage struct {
@@ -244,6 +288,63 @@ type Member struct {
 	Present    bool   `json:"present"`
 	Waiting    bool   `json:"waiting"`
 	Cursor     int64  `json:"cursor"`
+	// All says whether the latest request for its unread messages asked for
+	// every message.
+	All bool `json:"all"`
+	// Delivered is when a delivery to it last succeeded, or empty;
+	// Undeliverable whether it is; Failure its last failure, or nil, as
+	// api/cli.md's Receipts says.
+	Delivered     string   `json:"delivered"`
+	Undeliverable bool     `json:"undeliverable"`
+	Failure       *Failure `json:"failure"`
+}
+
+// Failure is a member's last failed delivery, as <member>'s failure.
+type Failure struct {
+	// Time is when it was reported, Error its error, one line, and Upto the
+	// upto of the answer whose delivery failed, 0 for the probe.
+	Time  string `json:"time"`
+	Error string `json:"error"`
+	Upto  int64  `json:"upto"`
+	// Since is since when the member has been failing, empty once a
+	// delivery succeeded after it.
+	Since string `json:"since"`
+}
+
+// Probe reports whether the failure is the probe's.
+func (f Failure) Probe() bool { return f.Upto == 0 }
+
+// FailedRequest reports that a delivery to the member failed: Upto, which is
+// required, is the upto of the answer whose delivery failed, 0 for the probe,
+// and Error its error.
+type FailedRequest struct {
+	Upto  *int64 `json:"upto"`
+	Error string `json:"error"`
+}
+
+// Receipt states and Receipts, as api/cli.md's <receipts> shape.
+const (
+	Delivered = "delivered"
+	Pending   = "pending"
+	Failed    = "failed"
+)
+
+// Receipts are a message's recipients' states for it.
+type Receipts struct {
+	Room     string    `json:"room"`
+	ID       int64     `json:"id"`
+	Pending  bool      `json:"pending"`
+	Receipts []Receipt `json:"receipts"`
+}
+
+// Receipt is a recipient's state for a message.
+type Receipt struct {
+	Member  string   `json:"member"`
+	State   string   `json:"state"`
+	Present bool     `json:"present"`
+	Waiting bool     `json:"waiting"`
+	Cursor  int64    `json:"cursor"`
+	Failure *Failure `json:"failure"`
 }
 
 // JoinRequest asks to join a room, with Name as --name.

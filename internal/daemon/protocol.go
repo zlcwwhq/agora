@@ -225,13 +225,16 @@ type request struct {
 	Daemon int     `json:"daemon"`
 	Op     string  `json:"op"`
 	Join   *Handed `json:"join,omitzero"`
+	Probe  bool    `json:"probe,omitzero"`
 }
 
 // Request is a request that the daemon takes.
 type Request struct {
-	// Op is OpHello, OpJoin, or OpStatus; Join is set for OpJoin alone.
-	Op   string
-	Join *Handed
+	// Op is OpHello, OpJoin, or OpStatus; Join is set for OpJoin alone, and
+	// Probe asks for the join's probe first.
+	Op    string
+	Join  *Handed
+	Probe bool
 }
 
 // ParseRequest reads a request, the line without its newline, and returns
@@ -262,6 +265,9 @@ func ParseRequest(line []byte) (Request, error) {
 		if r.Join != nil {
 			return Request{}, fmt.Errorf("op %q takes no join", r.Op)
 		}
+		if r.Probe {
+			return Request{}, fmt.Errorf("op %q takes no probe", r.Op)
+		}
 	case OpJoin:
 		if r.Join == nil {
 			return Request{}, errors.New(`op "join" needs a join`)
@@ -274,7 +280,7 @@ func ParseRequest(line []byte) (Request, error) {
 	default:
 		return Request{}, fmt.Errorf("no op %q: this daemon knows %s, %s, and %s", r.Op, OpHello, OpJoin, OpStatus)
 	}
-	return Request{Op: r.Op, Join: r.Join}, nil
+	return Request{Op: r.Op, Join: r.Join, Probe: r.Probe}, nil
 }
 
 // isObject returns an error unless data is a JSON object, as far as its

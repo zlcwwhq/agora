@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -84,7 +85,7 @@ func (c *ctx) serveDaemon() error {
 	if err != nil {
 		return err
 	}
-	d, err := daemon.Open(daemon.Options{Dir: dir, Version: c.version(), Run: c.runHanded, Log: c.env.Stderr, Now: c.env.Now})
+	d, err := daemon.Open(daemon.Options{Dir: dir, Version: c.version(), Run: c.runHanded, Probe: c.probeHanded, Log: c.env.Stderr, Now: c.env.Now})
 	if err != nil {
 		return err
 	}
@@ -196,7 +197,16 @@ func (c *ctx) detachJoin(roomID string) error {
 		Author: cl.Who.Header(), Carrier: cl.Carrier, Model: cl.Model,
 		All: c.o.all, Deliver: deliver,
 	}
-	j, err := daemon.Hand(ctx, sock, h)
+	hand := daemon.HandProbed
+	if c.o.noProbe {
+		hand = daemon.Hand
+	}
+	j, err := hand(ctx, sock, h)
+	var refused *daemon.RefusedError
+	if errors.As(err, &refused) && refused.ProbeRefused() {
+		return fmt.Errorf("%w; %s stays in room %s, undeliverable, as agora room who %s shows: join again once what refused the probe is fixed, or agora room leave %s lets it go",
+			err, m.Member, roomID, roomID, roomID)
+	}
 	if err != nil {
 		return fmt.Errorf("%w; %s stays in room %s, as after a join that stops: agora room leave %s lets it go, and %s --detach hands it on again",
 			c.daemonError(err), m.Member, roomID, roomID, rejoin(roomID, member))
@@ -252,9 +262,36 @@ func (c *ctx) runHanded(ctx context.Context, h daemon.Handed, p *daemon.Progress
 		cl: cl, room: h.Room, member: h.Member, all: h.All, deliver: d, text: room.Envelope,
 		delivered: func(u post.RoomUnread) error { p.Delivered(u.Upto); return nil },
 		log:       p, ok: p.OK, failed: p.Failed,
-		window: joinWindow, pause: joinPause,
+		window: joinWindow, pause: joinPause, quiet: holdQuiet, most: holdMax,
 	}
 	return j.run(ctx)
+}
+
+// probeHanded delivers the probe of a join that the daemon was handed, as
+// join delivers its own, and returns why the harness refused it.
+func (c *ctx) probeHanded(ctx context.Context, h daemon.Handed, p *daemon.Progress) error {
+	who, err := post.ParseHeader(h.Author)
+	if err != nil {
+		return err
+	}
+	cl := client.New(h.Server, "", who)
+	cl.Carrier, cl.Model = h.Carrier, h.Model
+	d, err := c.handedDeliverer(h.Deliver, p)
+	if err != nil {
+		return err
+	}
+	member := h.Member
+	if hn, name, ok := strings.Cut(h.Member, "/"); ok {
+		member = post.Short(hn, name)
+	}
+	err = probe(ctx, cl, h.Room, member, probeDeliverer(d), p)
+	// The harness's error alone: the daemon says that it refused the probe,
+	// and join what follows.
+	var refused *probeError
+	if errors.As(err, &refused) {
+		return refused.err
+	}
+	return err
 }
 
 // handedDeliverer returns the deliverer of a handed join, which runs the

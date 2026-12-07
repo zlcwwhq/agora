@@ -752,6 +752,7 @@ input[type="file"] { font: inherit; font-size: 13.5px; color: var(--text-2); }
 .members .state { font-size: 12px; color: var(--text-3); white-space: nowrap; }
 .members .present .state { color: #2f8f5b; font-weight: 600; }
 .members .seen { display: block; padding: 0 0 2px 46px; margin: 0 -8px; font-size: 12px; color: var(--text-3); overflow-wrap: anywhere; }
+.members .seen.undeliverable { color: var(--danger); }
 .members .remove-member { padding: 2px 0 2px 38px; }
 .members .remove-member .btn { min-height: 26px; padding: 0 10px; font-size: 12px; }
 @media (prefers-color-scheme: dark) { .members .present .state { color: #5ac48c; } }

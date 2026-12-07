@@ -92,3 +92,28 @@ func (c *Client) Seen(ctx context.Context, room string, upto int64) (post.Member
 	var out post.Member
 	return out, c.do(ctx, http.MethodPost, roomPath(room, "/seen"), nil, post.SeenRequest{Upto: &upto}, &out)
 }
+
+// Failed reports that a delivery to the member failed, upto being the upto of
+// the answer whose delivery failed, or 0 for the probe, as agora room join
+// does.
+func (c *Client) Failed(ctx context.Context, room string, upto int64, cause string) (post.Member, error) {
+	var out post.Member
+	return out, c.do(ctx, http.MethodPost, roomPath(room, "/failed"), nil, post.FailedRequest{Upto: &upto, Error: cause}, &out)
+}
+
+// Receipts returns the receipts of a room's message id, waiting up to wait
+// seconds while a recipient is pending, as agora room say --await does.
+func (c *Client) Receipts(ctx context.Context, room string, id, wait int64) (post.Receipts, error) {
+	var out post.Receipts
+	v := url.Values{}
+	if wait > 0 {
+		v.Set("wait", strconv.FormatInt(wait, 10))
+	}
+	hc := c.HTTP
+	if wait > 0 && hc.Timeout != 0 {
+		waits := *hc
+		waits.Timeout += time.Duration(wait) * time.Second
+		hc = &waits
+	}
+	return out, c.doWith(ctx, hc, http.MethodGet, roomPath(room, "/messages/"+strconv.FormatInt(id, 10)+"/receipts"), v, nil, &out)
+}

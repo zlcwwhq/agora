@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 )
 
@@ -28,6 +29,10 @@ const (
 	// Timeout bounds a request, from connecting until it is complete, and a
 	// command's wait for an answer.
 	Timeout = 10 * time.Second
+	// ProbeTimeout bounds the answer to a join with a probe, and
+	// ProbeWithin the probe, which the daemon counts as refused after it.
+	ProbeTimeout = time.Minute
+	ProbeWithin  = 45 * time.Second
 	// maxAnswer is the most bytes of an answer's line that a command reads.
 	maxAnswer = 64 << 20
 )
@@ -72,6 +77,15 @@ type RefusedError struct {
 	Socket, Agora, Reason string
 }
 
+// probeRefused starts the reason of a join whose probe the harness refused.
+const probeRefused = "refused the join, as the harness refused its probe: "
+
+// ProbeRefused reports whether the daemon refused a join because the harness
+// refused its probe, which starting the daemon again doesn't fix.
+func (e *RefusedError) ProbeRefused() bool {
+	return strings.Contains(e.Reason, probeRefused)
+}
+
 func (e *RefusedError) Error() string {
 	if e.Agora == "" {
 		return fmt.Sprintf("the daemon at %s %s", e.Socket, e.Reason)
@@ -88,7 +102,17 @@ func Hello(ctx context.Context, socket string) (string, error) {
 // Hand hands the daemon at socket a join, which it keeps and starts, and
 // returns the join as the daemon runs it.
 func Hand(ctx context.Context, socket string, h Handed) (Join, error) {
-	a, err := ask(ctx, socket, request{Daemon: Version, Op: OpJoin, Join: &h})
+	return hand(ctx, socket, h, false)
+}
+
+// HandProbed is Hand, but the daemon delivers the join's probe first, and
+// keeps nothing if the harness refuses it.
+func HandProbed(ctx context.Context, socket string, h Handed) (Join, error) {
+	return hand(ctx, socket, h, true)
+}
+
+func hand(ctx context.Context, socket string, h Handed, probe bool) (Join, error) {
+	a, err := ask(ctx, socket, request{Daemon: Version, Op: OpJoin, Join: &h, Probe: probe})
 	if err != nil {
 		return Join{}, err
 	}
@@ -118,7 +142,11 @@ func ask(ctx context.Context, socket string, r request) (answer, error) {
 	if err != nil {
 		return answer{}, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, Timeout)
+	within := Timeout
+	if r.Probe {
+		within = ProbeTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, within)
 	defer cancel()
 	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
 	if err != nil {

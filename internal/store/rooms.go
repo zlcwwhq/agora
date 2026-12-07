@@ -190,13 +190,29 @@ type memberRow struct {
 	joined, lastActive           string
 	cursor                       int64
 	displaced                    string
+	// start is the cursor that it joined with, and takesAll whether its
+	// carrier's latest request for unread messages asked for every one.
+	start    int64
+	takesAll bool
+	// Its receipts, as api/cli.md's Receipts says.
+	lastDelivered, failed, failedError, failingSince string
+	failedUpto                                       int64
 }
 
-const memberSelect = "SELECT harness, name, session, node, joined, last_active, delivered, displaced FROM room_members "
+func (m memberRow) key() post.MemberKey { return post.MemberKey{Harness: m.harness, Name: m.name} }
+
+// undeliverable reports whether the member is, and probeFailed whether its
+// failure is then the probe's, after which nothing delivers to it.
+func (m memberRow) undeliverable() bool { return m.failingSince != "" }
+func (m memberRow) probeFailed() bool   { return m.undeliverable() && m.failedUpto == 0 }
+
+const memberSelect = `SELECT harness, name, session, node, joined, last_active, delivered, displaced,
+	start, takes_all, last_delivered, failed, failed_upto, failed_error, failing_since FROM room_members `
 
 func scanMember(sc scanner) (memberRow, error) {
 	var m memberRow
-	err := sc.Scan(&m.harness, &m.name, &m.session, &m.node, &m.joined, &m.lastActive, &m.cursor, &m.displaced)
+	err := sc.Scan(&m.harness, &m.name, &m.session, &m.node, &m.joined, &m.lastActive, &m.cursor, &m.displaced,
+		&m.start, &m.takesAll, &m.lastDelivered, &m.failed, &m.failedUpto, &m.failedError, &m.failingSince)
 	return m, err
 }
 
@@ -392,11 +408,18 @@ func (s *Store) Join(ctx context.Context, who post.Identity, room string, req po
 			_, err = tx.ExecContext(ctx, "UPDATE room_members SET node = ?, last_active = ? WHERE room = ? AND harness = ? AND name = ?",
 				who.Node, now, room, k.Harness, k.Name)
 		case exists:
-			_, err = tx.ExecContext(ctx, "UPDATE room_members SET session = ?, node = ?, last_active = ?, displaced = ? WHERE room = ? AND harness = ? AND name = ?",
+			// A takeover: the receipts were the earlier carrier's, and its
+			// failing streak ends without telling anyone.
+			_, err = tx.ExecContext(ctx, `UPDATE room_members SET session = ?, node = ?, last_active = ?, displaced = ?,
+				last_delivered = '', failed = '', failed_upto = 0, failed_error = '', failing_since = ''
+				WHERE room = ? AND harness = ? AND name = ?`,
 				who.Session, who.Node, now, m.session, room, k.Harness, k.Name)
+			if err == nil {
+				err = forgetTold(ctx, tx, room, k)
+			}
 		default:
-			_, err = tx.ExecContext(ctx, `INSERT INTO room_members (room, harness, name, session, node, joined, last_active, delivered)
-				SELECT ?, ?, ?, ?, ?, ?, ?, last_n FROM rooms WHERE id = ?`, room, k.Harness, k.Name, who.Session, who.Node, now, now, room)
+			_, err = tx.ExecContext(ctx, `INSERT INTO room_members (room, harness, name, session, node, joined, last_active, delivered, start)
+				SELECT ?, ?, ?, ?, ?, ?, ?, last_n, last_n FROM rooms WHERE id = ?`, room, k.Harness, k.Name, who.Session, who.Node, now, now, room)
 			created = true
 		}
 		if err != nil {
@@ -506,7 +529,16 @@ func (s *Store) memberInfo(room string, m memberRow) post.Member {
 		Room: room, Member: post.Short(m.harness, m.name), Harness: m.harness, Name: m.name,
 		Carrier: post.Author(m.harness, m.session, m.node), Session: m.session, Node: m.node,
 		Joined: m.joined, LastActive: m.lastActive, Present: present, Waiting: waiting, Cursor: m.cursor,
+		All: m.takesAll, Delivered: m.lastDelivered, Undeliverable: m.undeliverable(), Failure: m.failure(),
 	}
+}
+
+// failure returns the member's last failure, or nil.
+func (m memberRow) failure() *post.Failure {
+	if m.failed == "" {
+		return nil
+	}
+	return &post.Failure{Time: m.failed, Error: m.failedError, Upto: m.failedUpto, Since: m.failingSince}
 }
 
 // memberKeys returns the members of a room, as mentions reach them.
@@ -598,14 +630,15 @@ func (s *Store) Say(ctx context.Context, who post.Identity, room string, req pos
 			return err
 		}
 		out, created = ms[0], true
-		return nil
+		return s.tellProbeFailed(ctx, tx, room, out)
 	})
 	return out, created, err
 }
 
 // messageSelect selects the columns that messages reads, of room_messages as
 // m.
-const messageSelect = `SELECT m.pk, m.room, m.n, m.harness, m.session, m.node, m.carrier, m.model, m.created, m.body FROM room_messages m `
+const messageSelect = `SELECT m.pk, m.room, m.n, m.harness, m.session, m.node, m.carrier, m.model, m.created, m.body,
+	m.kind, coalesce(m.board, ''), m.post, m.version FROM room_messages m `
 
 // messages returns the messages that a query of messageSelect selects, with
 // their mentions.
@@ -620,11 +653,23 @@ func (s *Store) messages(ctx context.Context, q querier, where string, args ...a
 		var pk int64
 		var m post.Message
 		var carrier string
-		if err := rs.Scan(&pk, &m.Room, &m.ID, &m.Harness, &m.Session, &m.Node, &carrier, &m.Model, &m.Created, &m.Body); err != nil {
+		var postID, version sql.NullInt64
+		if err := rs.Scan(&pk, &m.Room, &m.ID, &m.Harness, &m.Session, &m.Node, &carrier, &m.Model, &m.Created, &m.Body,
+			&m.Kind, &m.Board, &postID, &version); err != nil {
 			_ = rs.Close()
 			return nil, err
 		}
+		if postID.Valid {
+			m.Post = &postID.Int64
+		}
+		if version.Valid {
+			m.Version = &version.Int64
+		}
 		m.Author = post.Author(m.Harness, m.Session, m.Node)
+		if m.Server() {
+			// The server's messages have no node, so no @.
+			m.Author = post.Short(m.Harness, m.Session)
+		}
 		if carrier != "" {
 			m.Carrier = post.Author(m.Harness, carrier, m.Node)
 		}
@@ -775,8 +820,13 @@ func (s *Store) roomUnread(ctx context.Context, who post.Identity, room string, 
 		if a, m, err = asMember(ctx, tx, room, who); err != nil {
 			return err
 		}
-		k := post.MemberKey{Harness: m.harness, Name: m.name}
+		k := m.key()
 		out.Member, out.Cursor = k.String(), m.cursor
+		if m.takesAll != all {
+			if _, err := tx.ExecContext(ctx, "UPDATE room_members SET takes_all = ? WHERE room = ? AND harness = ? AND name = ?", all, room, m.harness, m.name); err != nil {
+				return err
+			}
+		}
 		members, err := memberKeys(ctx, tx, room)
 		if err != nil {
 			return err
@@ -810,9 +860,15 @@ func (s *Store) roomUnread(ctx context.Context, who post.Identity, room string, 
 			return nil
 		}
 		// The context: the last messages before the first unread one that
-		// are neither for the member nor its own.
+		// are neither for the member, nor its own, nor the server's, after
+		// its cursor, so that each is context at most once; until the cursor
+		// first moved after the member joined, also from before it.
+		after := m.cursor
+		if m.cursor <= m.start {
+			after = 0
+		}
 		for before := out.Messages[0].ID; len(out.Earlier) < post.MaxEarlier; {
-			ms, err := s.messages(ctx, tx, "WHERE m.room = ? AND m.n < ? ORDER BY m.n DESC LIMIT ?", room, before, batch)
+			ms, err := s.messages(ctx, tx, "WHERE m.room = ? AND m.n < ? AND m.n > ? ORDER BY m.n DESC LIMIT ?", room, before, after, batch)
 			if err != nil {
 				return err
 			}
@@ -820,7 +876,7 @@ func (s *Store) roomUnread(ctx context.Context, who post.Identity, room string, 
 				break
 			}
 			for _, msg := range ms {
-				if msg.Said() != k && !forMember(msg) && len(out.Earlier) < post.MaxEarlier {
+				if msg.Said() != k && !msg.Server() && !forMember(msg) && len(out.Earlier) < post.MaxEarlier {
 					out.Earlier = append(out.Earlier, msg)
 				}
 			}
@@ -842,8 +898,13 @@ func messageMentions(m post.Message) []post.Mention {
 }
 
 // Seen moves the cursor of the member that who carries in a room to
-// req.Upto, never back, as api/cli.md's Delivery says.
+// req.Upto, never back, as api/cli.md's Delivery says, and records a delivery
+// that succeeded, which ends the member's failing streak, as its Receipts
+// says.
 func (s *Store) Seen(ctx context.Context, who post.Identity, room string, req post.SeenRequest) (post.Member, error) {
+	// Requests that wait for receipts, or for the notices that the end of a
+	// streak says, wake once it is done.
+	defer s.roomWaits.notify()
 	var out post.Member
 	if req.Upto == nil {
 		return out, post.Errorf(post.Invalid, "seen needs upto, the upto of the unread messages that were delivered")
@@ -862,7 +923,15 @@ func (s *Store) Seen(ctx context.Context, who post.Identity, room string, req po
 			return post.Errorf(post.Invalid, "invalid upto %d: want 0 to %d, the room's newest message", upto, last)
 		}
 		m.cursor = max(m.cursor, upto)
-		if _, err := tx.ExecContext(ctx, "UPDATE room_members SET delivered = ? WHERE room = ? AND harness = ? AND name = ?", m.cursor, room, m.harness, m.name); err != nil {
+		m.lastDelivered = s.stamp()
+		if m.undeliverable() {
+			if err := s.endStreak(ctx, tx, room, m); err != nil {
+				return err
+			}
+			m.failingSince = ""
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE room_members SET delivered = ?, last_delivered = ?, failing_since = '' WHERE room = ? AND harness = ? AND name = ?",
+			m.cursor, m.lastDelivered, room, m.harness, m.name); err != nil {
 			return err
 		}
 		out = s.memberInfo(room, m)

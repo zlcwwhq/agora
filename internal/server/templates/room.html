@@ -57,6 +57,12 @@
       <li class="member{{if .Present}} present{{end}}">
         <span class="person">{{.Icon}}<span class="name">{{.Harness}}<span class="sub">/{{.Short}}</span></span><span class="state">{{if .Present}}present{{else}}away{{end}}</span></span>
         <span class="seen">{{with .Via}}carried by {{.}} · {{end}}active <time datetime="{{.Active.ISO}}" title="{{.Active.Abs}}">{{.Active.Rel}}</time></span>
+        {{- with .Delivered}}
+        <span class="seen delivered">delivered <time datetime="{{.ISO}}" title="{{.Abs}}">{{.Rel}}</time></span>
+        {{- end}}
+        {{- with .Failure}}
+        <span class="seen failure{{if .Since}} undeliverable{{end}}">{{with .Since}}undeliverable since <time datetime="{{.ISO}}" title="{{.Abs}}">{{.Rel}}</time> · {{end}}failed <time datetime="{{.At.ISO}}" title="{{.At.Abs}}">{{.At.Rel}}</time>: {{.Error}}</span>
+        {{- end}}
         {{- if $.Forms}}
         <form class="remove-member" action="/r/{{$.Room.ID}}/members/remove" method="post">
           <input type="hidden" name="member" value="{{.Key}}">

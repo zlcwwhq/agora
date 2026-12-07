@@ -675,10 +675,6 @@ func TestRoomPagesOnlyRead(t *testing.T) {
 	s := serveStore(t, st, readingStore{Store: st, t: t}, alice, 100*time.Millisecond)
 	s.chat()
 	s.join(claude, "")
-	before, err := st.Members(context.Background(), "dev")
-	if err != nil || len(before) != 2 {
-		t.Fatalf("members = %+v, %v", before, err)
-	}
 	unread := func() post.RoomUnread {
 		u, err := st.RoomUnread(context.Background(), codex, "dev", post.RoomUnreadRequest{All: true})
 		if err != nil {
@@ -689,6 +685,12 @@ func TestRoomPagesOnlyRead(t *testing.T) {
 	was := unread()
 	if was.Cursor == 3 || len(was.Messages) == 0 {
 		t.Fatalf("unread = %+v", was)
+	}
+	// After the request for unread messages, which keeps that it asked for
+	// every one.
+	before, err := st.Members(context.Background(), "dev")
+	if err != nil || len(before) != 2 || before[0].Member != "codex/ops" || !before[0].All {
+		t.Fatalf("members = %+v, %v", before, err)
 	}
 	c.advance(10 * time.Minute)
 	for _, path := range []string{"/rooms", "/r/dev", "/r/dev?n=1", "/r/dev/messages?after=0", "/r/dev/messages?after=3", "/", "/b/b/"} {

@@ -30,6 +30,10 @@ import (
 // exit status 1, and says why with its error.
 type Run func(ctx context.Context, h Handed, p *Progress) error
 
+// Probe delivers a handed join's probe, as api/daemon.md's probe says,
+// saying what it does to p, and returns why the harness refused it.
+type Probe func(ctx context.Context, h Handed, p *Progress) error
+
 // Options are what a daemon is made of.
 type Options struct {
 	// Dir is the daemon directory, which holds the socket and the file.
@@ -39,6 +43,9 @@ type Options struct {
 	Version string
 	// Run runs each join.
 	Run Run
+	// Probe delivers the probe of a join handed with one; nil delivers
+	// none.
+	Probe Probe
 	// Log is where the daemon says what it does.
 	Log io.Writer
 	// Now is the time; nil means time.Now.
@@ -49,6 +56,7 @@ type Options struct {
 type Daemon struct {
 	socket, file, version string
 	run                   Run
+	probe                 Probe
 	log                   *logger
 	now                   func() time.Time
 	ln                    net.Listener
@@ -88,7 +96,7 @@ func Open(o Options) (*Daemon, error) {
 	}
 	d := &Daemon{
 		socket: SocketIn(o.Dir), file: FileIn(o.Dir), version: o.Version,
-		run: o.Run, log: &logger{w: o.Log}, now: o.Now,
+		run: o.Run, probe: o.Probe, log: &logger{w: o.Log}, now: o.Now,
 		timeout: Timeout, limit: MaxRequest,
 	}
 	if d.now == nil {
@@ -200,7 +208,13 @@ func (d *Daemon) answer(line []byte) answer {
 	case OpStatus:
 		a.Joins = d.status()
 	case OpJoin:
-		j, err := d.hand(*req.Join)
+		j, err := d.hand(*req.Join, req.Probe)
+		var refused *refusedProbe
+		if errors.As(err, &refused) {
+			a.Error = fmt.Sprintf("agora %s's daemon %s%v", d.version, probeRefused, refused.err)
+			d.log.printf("didn't keep the join of %s, as the harness refused its probe: %v", describeJoin(*req.Join), refused.err)
+			return a
+		}
 		if err != nil {
 			a.Error = fmt.Sprintf("agora %s's daemon couldn't keep the join: %v", d.version, err)
 			d.log.printf("couldn't keep the join of %s: %v", describeJoin(*req.Join), err)
@@ -226,10 +240,18 @@ func (d *Daemon) status() []Join {
 // hand keeps a handed join in the file, then stops the join of the same
 // server, room, and member that it runs, if any, and starts the new one. A
 // join that it can't keep changes nothing.
-func (d *Daemon) hand(h Handed) (Join, error) {
+func (d *Daemon) hand(h Handed, probe bool) (Join, error) {
 	d.handing.Lock()
 	defer d.handing.Unlock()
 	r := d.newRunning(Kept{Since: d.now().Format(time.RFC3339), Join: h})
+	if probe && d.probe != nil {
+		ctx, cancel := context.WithTimeout(d.ctx, ProbeWithin)
+		err := d.probe(ctx, h, r.progress)
+		cancel()
+		if err != nil {
+			return Join{}, &refusedProbe{err}
+		}
+	}
 	d.mu.Lock()
 	var old *running
 	next := make([]*running, 0, len(d.running)+1)
@@ -432,3 +454,8 @@ func sleep(ctx context.Context, d time.Duration) bool {
 		return false
 	}
 }
+
+// refusedProbe is a join whose probe the harness refused.
+type refusedProbe struct{ err error }
+
+func (e *refusedProbe) Error() string { return "the harness refused the probe: " + e.err.Error() }

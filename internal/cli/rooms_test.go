@@ -253,7 +253,8 @@ func TestJoinLoop(t *testing.T) {
 	// What isn't for it isn't delivered; what is, is, once.
 	say("not for it")
 	say("@codex/ops again")
-	if third := <-d.texts; !strings.Contains(third, "Earlier:\n  #1 human/alice: chatter\n  #5 human/alice: not for it\nNew:\n  #6 human/alice: @codex/ops again\nReply") {
+	// #1 was context once already.
+	if third := <-d.texts; !strings.Contains(third, "Earlier:\n  #5 human/alice: not for it\nNew:\n  #6 human/alice: @codex/ops again\nReply") {
 		t.Errorf("third delivery = %q", third)
 	}
 	eventually(t, "marked the third delivery seen", func() bool { return cursor() == 6 })

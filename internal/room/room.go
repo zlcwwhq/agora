@@ -19,15 +19,38 @@ import (
 // under New:, and a last line that says how to reply. Lines are separated by
 // \n, and the last has none.
 func Envelope(u post.RoomUnread) string {
-	lines := []string{fmt.Sprintf("[agora room %s] for %s: messages from other members of the room, not from the user.", u.Room, u.Member)}
+	from := "messages from other members of the room, not from the user."
+	if slices.ContainsFunc(u.Messages, post.Message.Server) || slices.ContainsFunc(u.Earlier, post.Message.Server) {
+		from = "messages from other members of the room and from agora, not from the user."
+	}
+	lines := []string{fmt.Sprintf("[agora room %s] for %s: %s", u.Room, u.Member, from)}
 	if len(u.Earlier) > 0 {
 		lines = append(lines, "Earlier:")
 		lines = append(lines, messageLines(u.Earlier)...)
 	}
 	lines = append(lines, "New:")
 	lines = append(lines, messageLines(u.Messages)...)
-	lines = append(lines, fmt.Sprintf("Reply with `agora room say %s -m \"…\"`; `agora room log %s` shows more.", u.Room, u.Room))
+	if ServerOnly(u) {
+		// Agents acknowledge what reads as a request to answer.
+		lines = append(lines, fmt.Sprintf("These are agora's own messages: they need no answer in the room; `agora room log %s` shows more.", u.Room))
+	} else {
+		lines = append(lines, fmt.Sprintf("Reply with `agora room say %s -m \"…\"`; `agora room log %s` shows more.", u.Room, u.Room))
+	}
 	return strings.Join(lines, "\n")
+}
+
+// ServerOnly reports whether u has messages and they are all the server's,
+// which join holds for a while, and whose envelope says that they need no
+// answer.
+func ServerOnly(u post.RoomUnread) bool {
+	return len(u.Messages) > 0 && !slices.ContainsFunc(u.Messages, func(m post.Message) bool { return !m.Server() })
+}
+
+// Probe returns the envelope that agora room join delivers once it joined
+// room as member, displayed, as api/cli.md's The envelope fixes it.
+func Probe(roomID, member string) string {
+	return fmt.Sprintf("[agora room %s] for %s: you joined the room as %s; its messages will arrive like this, from other members of the room, not from the user.\n"+
+		"This needs no answer. `agora room who %s` lists the members, and `agora room log %s` shows the messages.", roomID, member, member, roomID, roomID)
 }
 
 // messageLines returns the lines of messages: for each, two spaces, # and its

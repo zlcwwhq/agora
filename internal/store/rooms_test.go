@@ -460,14 +460,16 @@ func TestRoomUnread(t *testing.T) {
 		t.Errorf("a long answer: %d messages, from %d, upto %d, earlier %v", len(got), got[0], u.Upto, earlier)
 	}
 	u, got, earlier = roomUnreadIDs(t, s, ops, "dev", false)
-	if len(got) != 53 || u.Upto != 113 || !slices.Equal(earlier, []int64{2, 5, 7, 8}) {
+	// The context is after the cursor: what is before it was shown, or
+	// passed, already.
+	if len(got) != 53 || u.Upto != 113 || len(earlier) != 0 {
 		t.Errorf("a long answer without all: %d messages, upto %d, earlier %v", len(got), u.Upto, earlier)
 	}
 	// Up to 5 earlier ones.
 	upto = 113
 	must[post.Member](t)(s.Seen(ctx, ops, "dev", post.SeenRequest{Upto: &upto}))
 	say(t, s, alice, "dev", "@codex/ops last")
-	if _, got, earlier := roomUnreadIDs(t, s, ops, "dev", false); !slices.Equal(got, []int64{114}) || !slices.Equal(earlier, []int64{104, 106, 108, 110, 112}) {
+	if _, got, earlier := roomUnreadIDs(t, s, ops, "dev", false); !slices.Equal(got, []int64{114}) || len(earlier) != 0 {
 		t.Errorf("unread = %v, earlier %v", got, earlier)
 	}
 	_, err := s.RoomUnread(ctx, ops, "dev", post.RoomUnreadRequest{Wait: 601})

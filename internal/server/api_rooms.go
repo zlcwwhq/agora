@@ -32,6 +32,11 @@ type RoomStore interface {
 	RemoveMember(ctx context.Context, who post.Identity, room string, k post.MemberKey) (post.Member, error)
 	RoomUnread(ctx context.Context, who post.Identity, room string, req post.RoomUnreadRequest) (post.RoomUnread, error)
 	Seen(ctx context.Context, who post.Identity, room string, req post.SeenRequest) (post.Member, error)
+	// Failed records that a delivery to the member that who carries failed.
+	Failed(ctx context.Context, who post.Identity, room string, req post.FailedRequest) (post.Member, error)
+	// Receipts returns the receipts of a room's message id, waiting up to
+	// wait while a recipient is pending.
+	Receipts(ctx context.Context, room string, id int64, wait time.Duration) (post.Receipts, error)
 }
 
 func (s *server) routeRoomAPI(mux *http.ServeMux) {
@@ -46,6 +51,8 @@ func (s *server) routeRoomAPI(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE "+r+"/members/{harness}/{name}", s.apiRemoveMember)
 	mux.HandleFunc("POST "+r+"/unread", s.apiRoomUnread)
 	mux.HandleFunc("POST "+r+"/seen", s.apiSeen)
+	mux.HandleFunc("POST "+r+"/failed", s.apiFailed)
+	mux.HandleFunc("GET "+r+"/messages/{id}/receipts", s.apiReceipts)
 	for path, allow := range map[string]string{
 		"/api/rooms":                    "GET, HEAD, POST",
 		r + "/messages":                 "GET, HEAD, POST",
@@ -54,6 +61,8 @@ func (s *server) routeRoomAPI(mux *http.ServeMux) {
 		r + "/members/{harness}/{name}": "DELETE",
 		r + "/unread":                   "POST",
 		r + "/seen":                     "POST",
+		r + "/failed":                   "POST",
+		r + "/messages/{id}/receipts":   "GET, HEAD",
 	} {
 		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Allow", allow)
@@ -318,4 +327,52 @@ func (s *server) apiSeen(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, m)
+}
+
+func (s *server) apiFailed(w http.ResponseWriter, r *http.Request) {
+	room, who, ok := roomWriter(w, r)
+	if !ok {
+		return
+	}
+	var req post.FailedRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	m, err := s.Store.Failed(r.Context(), who, room, req)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, m)
+}
+
+// apiReceipts answers the receipts of a room's message, holding the request
+// while a recipient is pending for at most the parameter wait's seconds.
+func (s *server) apiReceipts(w http.ResponseWriter, r *http.Request) {
+	room, ok := pathRoom(w, r)
+	if !ok {
+		return
+	}
+	id, err := post.ParseID(r.PathValue("id"))
+	if err != nil || strings.HasPrefix(r.PathValue("id"), "#") {
+		writeError(w, http.StatusBadRequest, "invalid message id "+strconv.Quote(r.PathValue("id"))+": want a message's id, such as 42")
+		return
+	}
+	var wait int64
+	if v := r.URL.Query().Get("wait"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n < 0 || n > int64(post.MaxWait/time.Second) {
+			writeError(w, http.StatusBadRequest, "invalid wait "+strconv.Quote(v)+": want 0 to "+strconv.FormatInt(int64(post.MaxWait/time.Second), 10)+" seconds")
+			return
+		}
+		wait = n
+	}
+	ctx, done := held(r, wait)
+	defer done()
+	rc, err := s.Store.Receipts(ctx, room, id, time.Duration(wait)*time.Second)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rc)
 }

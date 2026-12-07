@@ -24,6 +24,17 @@ import (
 // that arrive meanwhile, which it delivers with them.
 const joinWindow = 2 * time.Second
 
+// holdQuiet and holdMax are how long join holds an answer of the server's
+// messages only: until no message arrived for holdQuiet, or holdMax after it
+// first had messages, as api/cli.md's agora room join says.
+const (
+	holdQuiet = 10 * time.Second
+	holdMax   = time.Minute
+)
+
+// probeWithin is how long the harness has to take the probe.
+const probeWithin = 45 * time.Second
+
 // joinPause returns how long join pauses after failures that failed in a
 // row: a second, doubling up to a minute.
 func joinPause(failures int) time.Duration {
@@ -93,7 +104,15 @@ func (c *ctx) roomJoin(roomID string) error {
 	if cc, ok := d.Deliverer.(claudeCode); ok && cc.resume != nil {
 		cc.resume.log = log
 	}
+	if !c.o.noProbe && d.mode != "print" {
+		if err := probe(ctx, cl, roomID, m.Member, probeDeliverer(d.Deliverer), log); err != nil {
+			return err
+		}
+	}
 	j := &joiner{cl: cl, room: roomID, member: m.Member, all: c.o.all, deliver: d, text: room.Envelope, log: log, window: joinWindow, pause: joinPause}
+	if d.mode != "print" {
+		j.quiet, j.most = holdQuiet, holdMax
+	}
 	if c.o.json {
 		if d.mode == "print" {
 			// print writes the <unread> instead of the envelope.
@@ -174,6 +193,10 @@ type joiner struct {
 	// row.
 	window time.Duration
 	pause  func(failures int) time.Duration
+	// quiet and most, unless zero, hold an answer of the server's messages
+	// only until no message arrived for quiet, or most after it first had
+	// messages.
+	quiet, most time.Duration
 }
 
 // errNothing is a round that found nothing to deliver.
@@ -234,16 +257,14 @@ func (j *joiner) round(ctx context.Context) error {
 	if len(first.Messages) == 0 {
 		return errNothing
 	}
-	if !sleep(ctx, j.window) {
-		return ctx.Err()
-	}
-	req.Wait = 0
-	then, err := j.cl.RoomUnread(ctx, j.room, req)
+	u, err := j.gather(ctx, first)
 	if err != nil {
 		return err
 	}
-	u := room.Merge(first, then)
 	if err := j.deliver.Deliver(ctx, j.text(u)); err != nil {
+		if ctx.Err() == nil {
+			j.report(ctx, u.Upto, err)
+		}
 		return fmt.Errorf("delivering %s failed: %w", room.Span(u), err)
 	}
 	if j.delivered != nil {
@@ -257,6 +278,112 @@ func (j *joiner) round(ctx context.Context) error {
 	}
 	return nil
 }
+
+// gather asks for the member's unread messages again, window after first,
+// and returns what the answers hold together; while they are the server's
+// messages only, it asks on, every window, until none arrived for j.quiet,
+// or j.most after first, so that a burst of them goes in one envelope.
+func (j *joiner) gather(ctx context.Context, first post.RoomUnread) (post.RoomUnread, error) {
+	req := post.RoomUnreadRequest{All: j.all}
+	u := first
+	start := time.Now()
+	last := start
+	for {
+		if !sleep(ctx, j.window) {
+			return u, ctx.Err()
+		}
+		then, err := j.cl.RoomUnread(ctx, j.room, req)
+		if err != nil {
+			return u, err
+		}
+		n := len(u.Messages)
+		u = room.Merge(u, then)
+		if j.quiet == 0 || !room.ServerOnly(u) {
+			return u, nil
+		}
+		now := time.Now()
+		if len(u.Messages) > n {
+			last = now
+		}
+		if now.Sub(last) >= j.quiet || now.Sub(start) >= j.most {
+			return u, nil
+		}
+	}
+}
+
+// report reports to the server, best-effort, that delivering up to upto, 0
+// for the probe, failed with err, writing a report that fails to the log.
+func (j *joiner) report(ctx context.Context, upto int64, err error) {
+	reportFailure(ctx, j.cl, j.room, upto, err, j.log)
+}
+
+// reportFailure reports to the server, best-effort, that a delivery in room
+// up to upto, 0 for the probe, failed with err, as api/cli.md's Receipts
+// says: a report that fails is written to log, and changes nothing else.
+func reportFailure(ctx context.Context, cl *client.Client, roomID string, upto int64, err error, log io.Writer) {
+	if _, rerr := cl.Failed(ctx, roomID, upto, err.Error()); rerr != nil {
+		fmt.Fprintf(log, "agora: reporting the failed delivery to the server: %v\n", rerr)
+	}
+}
+
+// probeDeliverer returns d as the probe delivers: without bringing a session
+// or a thread back.
+func probeDeliverer(d harness.Deliverer) harness.Deliverer {
+	switch dd := d.(type) {
+	case claudeCode:
+		dd.resume = nil
+		return dd
+	case harness.CodexQueue:
+		dd.Resume = false
+		return dd
+	}
+	return d
+}
+
+// probe delivers the probe of member, displayed, of a room, which says that
+// it joined, as api/cli.md's agora room join says, within probeWithin, and
+// reports its result: it returns why the harness refused it, which join
+// fails with. A Claude Code session that isn't running isn't probed.
+func probe(ctx context.Context, cl *client.Client, roomID, member string, d harness.Deliverer, log io.Writer) error {
+	pctx, cancel := context.WithTimeout(ctx, probeWithin)
+	err := d.Deliver(pctx, room.Probe(roomID, member))
+	timedOut := pctx.Err() != nil && ctx.Err() == nil
+	cancel()
+	switch {
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case timedOut:
+		err = fmt.Errorf("the harness didn't take it within %s: %w", probeWithin, err)
+	case errors.Is(err, harness.ErrNotRunning):
+		fmt.Fprintf(log, "agora: no probe: %v; what is said to %s waits until the session runs\n", err, member)
+		return nil
+	case err == nil:
+		if _, err := cl.Seen(ctx, roomID, 0); err != nil {
+			fmt.Fprintf(log, "agora: reporting the probe to the server: %v\n", err)
+		}
+		fmt.Fprintf(log, "agora: delivered the probe to %s\n", member)
+		return nil
+	}
+	reportFailure(ctx, cl, roomID, 0, err, log)
+	if errors.Is(err, harness.ErrNamedPipe) {
+		// As the loop would stop at its first delivery.
+		return fmt.Errorf("stopped delivering to %s in room %s: %w; --deliver print writes the messages to standard output instead", member, roomID, err)
+	}
+	return &probeError{room: roomID, member: member, err: err}
+}
+
+// probeError is a probe that the harness refused.
+type probeError struct {
+	room, member string
+	err          error
+}
+
+func (e *probeError) Error() string {
+	return fmt.Sprintf("the harness refused the probe, the envelope that says that %s joined room %s: %v; %s stays in the room, undeliverable, as agora room who %s shows: "+
+		"join again once what refused it is fixed, or agora room leave %s lets it go", e.member, e.room, e.err, e.member, e.room, e.room)
+}
+
+func (e *probeError) Unwrap() error { return e.err }
 
 // sleep waits for d, and reports whether ctx stayed undone meanwhile.
 func sleep(ctx context.Context, d time.Duration) bool {

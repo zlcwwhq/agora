@@ -171,6 +171,18 @@ type memberRow struct {
 	// Via is the carrier of a member with a name of its own, or empty.
 	Via    string
 	Active stamp
+	// Delivered is when a delivery to it last succeeded, if one did;
+	// Failure its last failure, if any.
+	Delivered *stamp
+	Failure   *failureRow
+}
+
+// failureRow is a member's last failure as its room's page shows it: since
+// when it fails while it is undeliverable.
+type failureRow struct {
+	Error string
+	At    stamp
+	Since *stamp
 }
 
 // roomView is the data of /r/ROOM.
@@ -252,6 +264,17 @@ func (p *pages) showRoom(w http.ResponseWriter, r *http.Request, status int, id 
 		row := memberRow{
 			Key: m.Harness + "/" + m.Name, Harness: m.Harness, Short: strings.TrimPrefix(m.Member, m.Harness+"/"), Icon: icon(m.Harness),
 			Present: m.Present, Active: p.stamp(m.LastActive),
+		}
+		if m.Delivered != "" {
+			at := p.stamp(m.Delivered)
+			row.Delivered = &at
+		}
+		if f := m.Failure; f != nil {
+			row.Failure = &failureRow{Error: f.Error, At: p.stamp(f.Time)}
+			if m.Undeliverable {
+				since := p.stamp(f.Since)
+				row.Failure.Since = &since
+			}
 		}
 		if m.Name != m.Session {
 			row.Via = m.Carrier

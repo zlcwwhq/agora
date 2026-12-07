@@ -189,3 +189,43 @@ func TestFindMember(t *testing.T) {
 		t.Errorf("FindMember of a start of several = %v", err)
 	}
 }
+
+// A message of the server's is for the members that its mentions name
+// exactly, with all or without.
+func TestForMemberServer(t *testing.T) {
+	lead, ops := MemberKey{"claude-code", "lead"}, MemberKey{"codex", "ops"}
+	members := []MemberKey{lead, ops}
+	server := MemberKey{Agora, KindDelivery}
+	for _, c := range []struct {
+		mentions []Mention
+		k        MemberKey
+		all      bool
+		want     bool
+	}{
+		{[]Mention{{"claude-code", "lead"}}, lead, false, true},
+		{[]Mention{{"claude-code", "lead"}}, lead, true, true},
+		{[]Mention{{"claude-code", "lead"}}, ops, true, false},
+		{nil, ops, true, false},
+		{[]Mention{{"claude-code", ""}}, lead, false, false},
+		{[]Mention{{All, ""}}, ops, true, false},
+	} {
+		if got := ForMember(server, c.mentions, c.k, members, c.all); got != c.want {
+			t.Errorf("ForMember(%v, %s, all %v) = %v", c.mentions, c.k, c.all, got)
+		}
+	}
+}
+
+func TestOneLine(t *testing.T) {
+	for in, want := range map[string]string{
+		"":                       "",
+		" \n\t":                  "",
+		"exit status 1":          "exit status 1",
+		"  a\n\tb  \r\n c ":      "a b c",
+		strings.Repeat("x", 500): strings.Repeat("x", 500),
+		strings.Repeat("é", 501): strings.Repeat("é", 499) + "…",
+	} {
+		if got := OneLine(in); got != want {
+			t.Errorf("OneLine(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

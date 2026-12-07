@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/zlcwwhq/agora/internal/harness"
+	"github.com/zlcwwhq/agora/internal/post"
 )
 
 // delivery is how join delivers: the deliverer, the mode that it is, and,
@@ -165,6 +167,11 @@ func (c *ctx) claudeDelivery(session string) (delivery, error) {
 		}
 		d.session = c.env.Getenv("CLAUDE_CODE_SESSION_ID")
 	}
+	if who, _, err := c.identity(true); err == nil {
+		if err := subagentSeat(who, d.session, session); err != nil {
+			return delivery{}, err
+		}
+	}
 	if c.o.resume {
 		if d.session == "" {
 			return delivery{}, errors.New("--resume needs the session to resume: pass --session ID or set CLAUDE_CODE_SESSION_ID")
@@ -175,6 +182,25 @@ func (c *ctx) claudeDelivery(session string) (delivery, error) {
 		return delivery{}, errors.New("can't tell where Claude Code keeps its session files: set CLAUDE_CONFIG_DIR to an absolute path, or HOME")
 	}
 	return delivery{Deliverer: d, mode: "claude-code"}, nil
+}
+
+// subagentSeat fails, as api/cli.md's --deliver claude-code says, when who is
+// a Claude Code subagent's identity, claude-code/S.SUFFIX, S being at least 8
+// characters, and the inbox delivered to, inbox, is that of a session whose
+// id is S or starts with it, or when the --session given, flag, is itself a
+// subagent's: what is delivered reaches the session, not the subagent.
+func subagentSeat(who post.Identity, inbox, flag string) error {
+	const fix = "a Claude Code subagent can't be woken, and what is delivered into its session's inbox reaches the session, not the subagent: run the member as a session of its own"
+	if s, rest, ok := strings.Cut(flag, "."); ok && len(s) >= 8 && rest != "" {
+		return fmt.Errorf("--session %s is a subagent's, whose inbox no session has; %s", flag, fix)
+	}
+	if who.Harness != "claude-code" {
+		return nil
+	}
+	if s, rest, ok := strings.Cut(who.Session, "."); ok && len(s) >= 8 && rest != "" && inbox != "" && strings.HasPrefix(inbox, s) {
+		return fmt.Errorf("%s is a subagent of claude-code session %s, whose inbox join would deliver into; %s", who.Reader(), inbox, fix)
+	}
+	return nil
 }
 
 // claudeCode delivers into a Claude Code session's inbox, and, with resume,

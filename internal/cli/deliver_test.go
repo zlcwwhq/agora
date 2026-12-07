@@ -374,7 +374,7 @@ func TestJoinIntoOwnInbox(t *testing.T) {
 	e.vars["CLAUDE_CODE_MESSAGING_TOKEN"] = "tok-1"
 
 	// auto chooses claude-code, and says no more than which.
-	j := e.joinRoom(t, nil, "--name", "reviewer")
+	j := e.joinRoom(t, nil, "--name", "reviewer", "--no-probe")
 	eventually(t, "joined", func() bool { return strings.Contains(j.err.String(), "delivering with claude-code\n") })
 	e.say(t, "@claude-code/reviewer can you check upgrade-7.sql?\nIt adds four tables.")
 	want := `{"type":"auth","token":"tok-1"}` + "\n" +
@@ -504,7 +504,7 @@ func TestJoinQueuesToCodex(t *testing.T) {
 	program, runs := fake(t, 0)
 
 	// auto chooses codex for a Codex thread's identity.
-	j := e.joinRoom(t, withPrograms(program), "--name", "ops")
+	j := e.joinRoom(t, withPrograms(program), "--name", "ops", "--no-probe")
 	eventually(t, "joined", func() bool { return strings.Contains(j.err.String(), "delivering with codex\n") })
 	e.say(t, "@codex/ops can you check?")
 	eventually(t, "marked it delivered", func() bool { return e.cursor(t) == 1 })
@@ -524,7 +524,7 @@ func TestJoinCodexFails(t *testing.T) {
 	program, runs := fake(t, 3)
 	t.Setenv(stderrEnv, "thread not found")
 
-	j := e.joinRoom(t, withPrograms(program), "--name", "ops", "--deliver", "codex", "--resume")
+	j := e.joinRoom(t, withPrograms(program), "--name", "ops", "--deliver", "codex", "--resume", "--no-probe")
 	eventually(t, "joined", func() bool { return strings.Contains(j.err.String(), "delivering with codex\n") })
 	e.say(t, "@codex/ops can you check?")
 	eventually(t, "tried again", func() bool {
@@ -1110,7 +1110,7 @@ func TestJoinSendsToAntigravity(t *testing.T) {
 	t.Setenv(envOutEnv, envPath)
 
 	// auto chooses antigravity for an Antigravity session.
-	j := e.joinRoom(t, withPrograms(program), "--name", "reviewer")
+	j := e.joinRoom(t, withPrograms(program), "--name", "reviewer", "--no-probe")
 	eventually(t, "joined", func() bool { return strings.Contains(j.err.String(), "delivering with antigravity\n") })
 	e.say(t, "@antigravity/reviewer can you check?")
 	eventually(t, "marked it delivered", func() bool { return e.cursor(t) == 1 })
@@ -1150,7 +1150,7 @@ func TestJoinAntigravityFails(t *testing.T) {
 	program, _ := fake(t, 1)
 	t.Setenv(stdoutEnv, `{"response":{},"error":"rpc error: code = Unavailable desc = connection refused"}`)
 
-	j := e.joinRoom(t, withPrograms(program), "--name", "reviewer", "--deliver", "antigravity")
+	j := e.joinRoom(t, withPrograms(program), "--name", "reviewer", "--deliver", "antigravity", "--no-probe")
 	eventually(t, "joined", func() bool { return strings.Contains(j.err.String(), "delivering with antigravity\n") })
 	e.say(t, "@antigravity/reviewer can you check?")
 	eventually(t, "tried again", func() bool {
@@ -1271,7 +1271,7 @@ func TestAntigravityJoinCommandErrorsAndExe(t *testing.T) {
 	e.vars["ANTIGRAVITY_AGENTAPI_EXE"] = program
 
 	// Without setting Env.AgyProgram, join uses ANTIGRAVITY_AGENTAPI_EXE.
-	j := e.joinRoom(t, nil, "--name", "ops", "--deliver", "antigravity")
+	j := e.joinRoom(t, nil, "--name", "ops", "--deliver", "antigravity", "--no-probe")
 	eventually(t, "joined", func() bool { return strings.Contains(j.err.String(), "delivering with antigravity\n") })
 	e.say(t, "@antigravity/ops check")
 	eventually(t, "delivered", func() bool { return e.cursor(t) == 1 })

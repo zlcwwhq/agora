@@ -167,7 +167,7 @@ func TestDaemonCmd(t *testing.T) {
 	}
 
 	e.vars["CODEX_THREAD_ID"] = thread
-	e.ok(t, "room", "join", "dev", "--name", "ops", "--detach")
+	e.ok(t, "room", "join", "dev", "--name", "ops", "--detach", "--no-probe")
 	e.waiting(t)
 	if code := d.stop(); code != 0 {
 		t.Errorf("the daemon exited %d: %s", code, d.err.String())
@@ -233,7 +233,7 @@ func TestDetachCodex(t *testing.T) {
 	d := e.startDaemon(t, withPrograms(program))
 	e.vars["CODEX_THREAD_ID"] = thread
 
-	r := e.run("room", "join", "dev", "--name", "ops", "--detach", "--resume", "--json")
+	r := e.run("room", "join", "dev", "--name", "ops", "--detach", "--resume", "--json", "--no-probe")
 	if r.code != 0 {
 		t.Fatalf("join exited %d: %s", r.code, r.err)
 	}
@@ -358,7 +358,7 @@ func TestDetachClaude(t *testing.T) {
 	e.vars["CLAUDE_CODE_MESSAGING_TOKEN"] = "tok-secret"
 	e.startDaemon(t, nil)
 
-	r := e.run("room", "join", "dev", "--name", "reviewer", "--detach")
+	r := e.run("room", "join", "dev", "--name", "reviewer", "--detach", "--no-probe")
 	if r.code != 0 || !strings.Contains(r.err, "delivers with claude-code to "+self) {
 		t.Fatalf("join exited %d: %s", r.code, r.err)
 	}
@@ -442,8 +442,8 @@ func TestDetachReplace(t *testing.T) {
 	d := e.startDaemon(t, withPrograms(program))
 	e.vars["CODEX_THREAD_ID"] = thread
 
-	e.ok(t, "room", "join", "dev", "--name", "ops", "--detach")
-	e.ok(t, "room", "join", "dev", "--name", "ops", "--detach", "--session", other)
+	e.ok(t, "room", "join", "dev", "--name", "ops", "--detach", "--no-probe")
+	e.ok(t, "room", "join", "dev", "--name", "ops", "--detach", "--session", other, "--no-probe")
 	if js := e.daemonJoins(t); len(js) != 1 || js[0].Session != other || js[0].Carrier != "codex/019a2b3c@testbox" {
 		t.Errorf("status = %+v", js)
 	}
@@ -451,7 +451,7 @@ func TestDetachReplace(t *testing.T) {
 		t.Errorf("the daemon said it replaced the join %d times: %q", n, d.err.String())
 	}
 	const taker = "019b4d5e-0000-7000-8000-000000000004"
-	e.ok(t, "room", "join", "dev", "--name", "ops", "--detach", "--as", "codex/"+taker, "--session", taker)
+	e.ok(t, "room", "join", "dev", "--name", "ops", "--detach", "--as", "codex/"+taker, "--session", taker, "--no-probe")
 	if js := e.daemonJoins(t); len(js) != 1 || js[0].Session != taker || js[0].Carrier != "codex/019b4d5e@testbox" {
 		t.Errorf("status = %+v", js)
 	}
@@ -477,7 +477,7 @@ func TestDetachTwins(t *testing.T) {
 	const a, b = "019a2b3c-aaaa-7000-8000-000000000005", "019a2b3c-bbbb-7000-8000-000000000006"
 	for _, th := range []string{a, b} {
 		e.vars["CODEX_THREAD_ID"] = th
-		e.ok(t, "room", "join", "dev", "--detach")
+		e.ok(t, "room", "join", "dev", "--detach", "--no-probe")
 	}
 	js := e.daemonJoins(t)
 	if len(js) != 2 || js[0].Member != "codex/"+a || js[0].Session != a || js[1].Member != "codex/"+b || js[1].Session != b {
@@ -681,7 +681,7 @@ func TestDetachAgy(t *testing.T) {
 	e.vars["ANTIGRAVITY_AGENTAPI_EXE"] = filepath.Join(testdir.New(t), "not-agy")
 
 	e.mustFail(t, 2, "--resume isn't for --deliver antigravity", "room", "join", "dev", "--name", "reviewer", "--detach", "--resume")
-	r := e.run("room", "join", "dev", "--name", "reviewer", "--detach")
+	r := e.run("room", "join", "dev", "--name", "reviewer", "--detach", "--no-probe")
 	if r.code != 0 || !strings.Contains(r.err, "agora: the daemon at "+d.socket+" delivers with antigravity to "+conv+"\n") {
 		t.Fatalf("join exited %d: %s", r.code, r.err)
 	}
@@ -719,7 +719,7 @@ func TestDetachAgy(t *testing.T) {
 	})
 	e.vars["ANTIGRAVITY_LS_ADDRESS"] = "localhost:50123"
 	e.vars["ANTIGRAVITY_CSRF_TOKEN"] = "csrf-2"
-	e.ok(t, "room", "join", "dev", "--name", "reviewer", "--detach")
+	e.ok(t, "room", "join", "dev", "--name", "reviewer", "--detach", "--no-probe")
 	t.Setenv(exitEnv, "0")
 	t.Setenv(stdoutEnv, "")
 	eventually(t, "delivered through the new language server", func() bool { return e.cursor(t) == 2 })

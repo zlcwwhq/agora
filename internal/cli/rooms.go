@@ -13,8 +13,45 @@ import (
 // roomOpts are room's own flags; --name and --all are markOpts'.
 type roomOpts struct {
 	deliver, session, after, member string
-	resume, detached                bool
+	resume, detached, noProbe       bool
+	// await is say's --await.
+	await awaitFlag
 }
+
+// awaitFlag is --await[=SECONDS]: set, it is how long say waits for the
+// message's receipts, 60 seconds without =SECONDS.
+type awaitFlag struct {
+	set     bool
+	seconds int64
+}
+
+func (a *awaitFlag) String() string {
+	if a == nil || !a.set {
+		return ""
+	}
+	return strconv.FormatInt(a.seconds, 10)
+}
+
+func (a *awaitFlag) Set(v string) error {
+	if v == "true" {
+		a.set, a.seconds = true, defaultAwait
+		return nil
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil || n < 1 || n > maxAwait {
+		return fmt.Errorf("want 1 to %d seconds, after =, as --await=120", maxAwait)
+	}
+	a.set, a.seconds = true, n
+	return nil
+}
+
+// IsBoolFlag lets --await go without a value.
+func (a *awaitFlag) IsBoolFlag() bool { return true }
+
+const (
+	defaultAwait = 60
+	maxAwait     = 600
+)
 
 var roomsCommand = command{
 	name: "rooms", args: "[create ID [--title TITLE]]",
@@ -25,7 +62,7 @@ var roomsCommand = command{
 	},
 }
 
-const roomArgs = "(join ROOM [--name NAME] [--deliver MODE] [--session ID] [--all] [--resume] [--detach] | say ROOM [-m BODY | -f FILE] | log ROOM [-n N] [--after ID] | who ROOM | leave ROOM [--member HARNESS/NAME])"
+const roomArgs = "(join ROOM [--name NAME] [--deliver MODE] [--session ID] [--all] [--resume] [--no-probe] [--detach] | say ROOM [-m BODY | -f FILE] [--await[=SECONDS]] | log ROOM [-n N] [--after ID] | who ROOM | leave ROOM [--member HARNESS/NAME])"
 
 var roomCommand = command{
 	name: "room", args: roomArgs,
@@ -38,6 +75,8 @@ var roomCommand = command{
 		fs.BoolVar(&o.all, "all", false, "deliver every message but the member's own, not only those that reach it")
 		fs.BoolVar(&o.resume, "resume", false, "resume a session that isn't running to deliver to it")
 		fs.BoolVar(&o.detached, "detach", false, "hand delivering to agora daemon, and exit once joined")
+		fs.BoolVar(&o.noProbe, "no-probe", false, "don't deliver the envelope that says that the member joined")
+		fs.Var(&o.await, "await", "wait, for 60 or `SECONDS` seconds (--await=SECONDS), until each recipient of the message was delivered it or failed, and print their states")
 		bodyFlags(fs, o)
 		fs.IntVar(&o.limit, "n", post.DefaultLog, "at most `N` messages")
 		fs.StringVar(&o.after, "after", "", "the messages after message `ID`, 0 for the room's first")
@@ -51,8 +90,8 @@ var roomForms = map[string]struct {
 	flags []string
 	run   func(c *ctx, room string) error
 }{
-	"join":  {[]string{"name", "deliver", "session", "all", "resume", "detach"}, (*ctx).roomJoin},
-	"say":   {[]string{"m", "f"}, (*ctx).roomSay},
+	"join":  {[]string{"name", "deliver", "session", "all", "resume", "no-probe", "detach"}, (*ctx).roomJoin},
+	"say":   {[]string{"m", "f", "await"}, (*ctx).roomSay},
 	"log":   {[]string{"n", "after"}, (*ctx).roomLog},
 	"who":   {nil, (*ctx).roomWho},
 	"leave": {[]string{"member"}, (*ctx).roomLeave},
@@ -63,7 +102,7 @@ func runRoom(c *ctx, args []string) error {
 	if !ok || len(args) != 2 {
 		return usagef("usage: agora room %s", roomArgs)
 	}
-	for _, f := range []string{"name", "deliver", "session", "all", "resume", "detach", "m", "f", "n", "after", "member"} {
+	for _, f := range []string{"name", "deliver", "session", "all", "resume", "no-probe", "detach", "m", "f", "await", "n", "after", "member"} {
 		if c.o.set[f] && !slices.Contains(form.flags, f) {
 			return usagef("%s isn't for agora room %s", dashes(f), args[0])
 		}
@@ -144,10 +183,82 @@ func (c *ctx) roomSay(room string) error {
 		return err
 	}
 	if c.o.json {
-		return c.printJSON(m)
+		err = c.printJSON(m)
+	} else {
+		c.printf("said #%d in room %s as %s\n", m.ID, room, m.Author)
 	}
-	c.printf("said #%d in room %s as %s\n", m.ID, room, m.Author)
+	if err != nil || !c.o.await.set {
+		return err
+	}
+	rc, err := cl.Receipts(c.ctx(), room, m.ID, c.o.await.seconds)
+	if err != nil {
+		// What was printed stands: the message was said.
+		return statusError{status: 1, msg: fmt.Sprintf("said #%d in room %s, but can't await its receipts, as a server of agora v0.9.2 or earlier keeps none: %v", m.ID, room, err)}
+	}
+	if c.o.json {
+		err = c.printJSON(rc)
+	} else {
+		c.printReceipts(rc)
+	}
+	if err != nil {
+		return err
+	}
+	return awaitStatus(rc)
+}
+
+// awaitStatus is the outcome of agora room say --await: nil when every
+// recipient was delivered, exit status 4 when one failed, and else 3.
+func awaitStatus(rc post.Receipts) error {
+	var failed, pending []string
+	for _, r := range rc.Receipts {
+		switch r.State {
+		case post.Failed:
+			failed = append(failed, r.Member)
+		case post.Pending:
+			pending = append(pending, r.Member)
+		}
+	}
+	switch {
+	case len(failed) > 0:
+		return statusError{status: 4, msg: fmt.Sprintf("#%d wasn't delivered to %s", rc.ID, strings.Join(failed, ", "))}
+	case len(pending) > 0:
+		return statusError{status: 3, msg: fmt.Sprintf("#%d is still pending for %s", rc.ID, strings.Join(pending, ", "))}
+	}
 	return nil
+}
+
+// printReceipts prints a line for each recipient of a message: delivered,
+// pending, or failed, with its error, since when it fails, and what the
+// failure was about.
+func (c *ctx) printReceipts(rc post.Receipts) {
+	if len(rc.Receipts) == 0 {
+		c.printf("  no recipients\n")
+	}
+	for _, r := range rc.Receipts {
+		switch {
+		case r.State == post.Delivered:
+			c.printf("  %s delivered\n", r.Member)
+		case r.State == post.Pending && !r.Present:
+			c.printf("  %s pending (not present)\n", r.Member)
+		case r.State == post.Pending:
+			c.printf("  %s pending\n", r.Member)
+		case r.Failure != nil:
+			c.printf("  %s failed: %s (failing since %s, %s)\n", r.Member, r.Failure.Error, when(r.Failure.Since), failureAbout(*r.Failure, rc.ID))
+		default:
+			c.printf("  %s failed\n", r.Member)
+		}
+	}
+}
+
+// failureAbout says what a failure was about, for the message id.
+func failureAbout(f post.Failure, id int64) string {
+	switch {
+	case f.Probe():
+		return "its harness refused the probe when it joined"
+	case f.Upto < id:
+		return fmt.Sprintf("delivering up to #%d, before this message", f.Upto)
+	}
+	return fmt.Sprintf("delivering up to #%d", f.Upto)
 }
 
 func (c *ctx) roomLog(room string) error {
@@ -222,6 +333,15 @@ func (c *ctx) printMember(m post.Member) {
 		state = "present"
 	}
 	c.printf("%s\n  carried by %s · %s · last active %s · cursor %d\n", m.Member, m.Carrier, state, when(m.LastActive), m.Cursor)
+	if m.Delivered != "" {
+		c.printf("  last delivered %s\n", when(m.Delivered))
+	}
+	switch f := m.Failure; {
+	case f != nil && m.Undeliverable:
+		c.printf("  undeliverable since %s: %s\n", when(f.Since), f.Error)
+	case f != nil:
+		c.printf("  last failed %s: %s\n", when(f.Time), f.Error)
+	}
 }
 
 func (c *ctx) roomLeave(room string) error {
