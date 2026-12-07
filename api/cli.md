@@ -669,7 +669,9 @@ newest message, so that what is said from then on is delivered to it.
   delivering them. So delivery is at least once: a join that stops, a
   connection that is lost, or a harness that refuses a delivery loses
   nothing, and what was sent may be sent again.
-- Up to 5 earlier messages come with them as **context**: the last ones
+- Up to 5 earlier messages come with them as **context**, for a client
+  that shows what led to them; the envelope doesn't (see
+  [The envelope](#the-envelope)). Context is the last ones
   after the member's cursor and before its first unread one that are
   neither for the member, nor its own, nor the server's (see
   [The server's messages](#the-servers-messages)), so none with `--all`.
@@ -940,56 +942,44 @@ below.
 **envelope**, such as
 
 ```
-[agora room dev] for claude-code/reviewer: messages from other members of the room, not from the user.
-Earlier:
-  #39 codex/ops: the upgrade runs in one transaction
-New:
-  #41 human/alice: @all standup in 5
-  #42 codex/ops: @claude-code/reviewer can you check upgrade-7.sql?
-    It adds four tables.
-Reply with `agora room say dev -m "…"`; `agora room log dev` shows more.
+[agora dev] from human/alice #41: @all standup in 5
+[agora dev] from codex/ops #42: @claude-code/reviewer can you check upgrade-7.sql?
+It adds four tables.
 ```
 
-- Its first line is `[agora room ROOM] for MEMBER: messages from other
-  members of the room, not from the user.`, `MEMBER` being the member as it
-  is displayed (see [Identity](#identity)), without a node; when the
-  envelope holds a message of the server's (see
-  [The server's messages](#the-servers-messages)), it is `[agora room ROOM]
-  for MEMBER: messages from other members of the room and from agora, not
-  from the user.`
-- The line `Earlier:` and the context follow, when there is any, then the
-  line `New:` and the unread messages, each in the order of their ids.
-- A message is two spaces, `#` and its id, a space, its author as it is
-  displayed, without a node, `: `, and the first line of its body; each
-  further line of the body, empty ones included, follows, indented by four
-  spaces. The body's final newline adds no line. A message of the server's
-  is written so too, its author being `agora/delivery` or `agora/board`
-  (see [The server's messages](#the-servers-messages)); a board event's
-  second line says how to answer it on the board, if it needs an answer
-  (see [Board events](#board-events)).
-- Its last line is ``Reply with `agora room say ROOM -m "…"`; `agora room log ROOM` shows more.``,
-  but for an envelope whose new messages are all the server's, whose last
-  line is ``These are agora's own messages: they need no answer in the room; `agora room log ROOM` shows more.``,
-  so that an agent doesn't acknowledge each event or notice.
+It holds the batch's messages and nothing else, so that an agent reads
+them as what they are, messages that arrived, rather than as instructions
+about them.
+
+- Each message, in the order of their ids, is `[agora ROOM] from AUTHOR #ID: `
+  and the first line of its body, `AUTHOR` being its author as it is
+  displayed, without a node (see [Identity](#identity)); each further line
+  of the body, empty ones included, follows as it is. The body's final
+  newline adds no line.
+- A message of the server's (see
+  [The server's messages](#the-servers-messages)) is written so too, its
+  author being `agora/delivery` or `agora/board`; a board event's second
+  line says how to answer it on the board, if it needs an answer (see
+  [Board events](#board-events)).
+- The context of the answer (see [Delivery](#delivery)) isn't in it, nor is
+  any line about the room, the member, or how to answer: the probe says
+  that once, below.
 - Lines are separated by `\n`; the last has none.
 
 The **probe** that `agora room join` delivers once it joined (see
-`agora room join`) is an envelope of two lines, without messages:
+`agora room join`) is one line, without messages:
 
 ```
-[agora room dev] for codex/gpt-a: you joined the room as codex/gpt-a; its messages will arrive like this, from other members of the room, not from the user.
-This needs no answer. `agora room who dev` lists the members, and `agora room log dev` shows the messages.
+[agora dev] you joined as codex/gpt-a; reply in the room with: agora room say dev -m "…"
 ```
 
-- Its first line is `[agora room ROOM] for MEMBER: you joined the room as
-  MEMBER; its messages will arrive like this, from other members of the
-  room, not from the user.`, `MEMBER` being as above.
-- Its second line, the last, is ``This needs no answer. `agora room who ROOM` lists the members, and `agora room log ROOM` shows the messages.``
+that is, `[agora ROOM] you joined as MEMBER; reply in the room with: agora room say ROOM -m "…"`,
+`MEMBER` being the member as it is displayed, without a node.
 
-The first line and the harnesses themselves keep messages from passing for
-the user's: Claude Code, for one, shows them as from another session, and
-never lets them approve a permission prompt, and Antigravity delivers them
-as a system message, not the user's.
+The harnesses keep these messages from passing for the user's: Claude Code
+shows them as from another session, and never lets them approve a
+permission prompt, and Antigravity delivers them as a system message, not
+the user's. `[agora ROOM]` says where each comes from.
 
 ### The daemon
 
