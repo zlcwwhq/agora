@@ -329,6 +329,7 @@ func run(env Env) error {
 	}
 	err = cmd.run(c, args)
 	c.warnDisplaced()
+	err = explainDefault(err, c.cfg)
 	var st statusError
 	if err != nil && !errors.As(err, &st) {
 		return err
@@ -339,6 +340,17 @@ func run(env Env) error {
 		}
 	}
 	return err
+}
+
+// explainDefault adds to err, a server that can't be reached, that its
+// address is the default because no configuration file was found, if cfg
+// says so.
+func explainDefault(err error, cfg *config.Config) error {
+	var unreachable *client.UnreachableError
+	if !errors.As(err, &unreachable) || cfg == nil || cfg.NoFile() == "" {
+		return err
+	}
+	return fmt.Errorf("%w\n%s", err, cfg.NoFile())
 }
 
 // parse parses flags that may come before, between, or after arguments.
@@ -765,8 +777,10 @@ func runWhoami(c *ctx, _ []string) error {
 		Source  string `json:"source"`
 		Config  string `json:"config"`
 		Server  string `json:"server"`
-		Board   string `json:"board"`
-	}{"", who.Harness, who.Session, cfg.Node, model, source, cfg.Path, cfg.URL(), cfg.Board}
+		// ServerSource is where Server came from.
+		ServerSource string `json:"server_source"`
+		Board        string `json:"board"`
+	}{"", who.Harness, who.Session, cfg.Node, model, source, cfg.Path, cfg.URL(), cfg.ServerSource, cfg.Board}
 	if !who.IsZero() {
 		out.Author = who.Author()
 	}
@@ -790,7 +804,10 @@ func runWhoami(c *ctx, _ []string) error {
 	if model != "" {
 		c.printf("model    %s\n", model)
 	}
-	c.printf("config   %s\nserver   %s\nboard    %s\n", cfgPath, cfg.URL(), board)
+	c.printf("config   %s\nserver   %s (%s)\nboard    %s\n", cfgPath, cfg.URL(), cfg.ServerSource, board)
+	if why := cfg.DefaultServer(); why != "" {
+		c.warnf("%s", why)
+	}
 	return nil
 }
 

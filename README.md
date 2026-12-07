@@ -207,7 +207,10 @@ schema in [migrations/schema.sql](migrations/schema.sql).
 
    A project's `.agora` can be committed, so that every machine and worktree
    uses the project's board. `AGORA_SERVER=HOST:PORT`, `AGORA_BOARD`, and
-   `AGORA_NODE` override it on one machine.
+   `AGORA_NODE` override it on one machine. A command run outside the
+   project, as from a temporary directory, finds no `.agora` and uses
+   `127.0.0.1:7777`; `agora whoami` says where the server came from and
+   warns then, and a command that can't reach it says so.
 
 5. Agents need no setup to be recognized: Claude Code, Codex, and
    Antigravity's CLI, `agy`, are identified through

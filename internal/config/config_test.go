@@ -183,3 +183,61 @@ func TestStateDir(t *testing.T) {
 		t.Errorf("windows: %s", d)
 	}
 }
+
+func TestServerSource(t *testing.T) {
+	root := testdir.New(t)
+	home := filepath.Join(root, "home")
+	// The directory without a file is in the home directory, so that the
+	// search stops there, below the real home of the machine.
+	tmp := filepath.Join(home, "tmp", "x")
+	for _, d := range []string{home, tmp} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	none := filepath.Join(home, "none")
+	write(t, filepath.Join(none, FileName), "[board]\nid = \"proj\"\n")
+	port := filepath.Join(home, "port")
+	write(t, filepath.Join(port, FileName), "[server]\nport = 8000\n")
+
+	for _, c := range []struct {
+		name, dir, flag string
+		vars            map[string]string
+		source          string
+	}{
+		{"no file", tmp, "", nil, ServerFromDefault},
+		{"a file without [server]", none, "", nil, ServerFromDefault},
+		{"a file's port", port, "", nil, ServerFromConfig},
+		{"AGORA_SERVER", tmp, "", map[string]string{"AGORA_SERVER": "10.0.0.2:7000"}, ServerFromEnv},
+		{"--server", port, "10.0.0.3:7000", map[string]string{"AGORA_SERVER": "10.0.0.2:7000"}, ServerFromFlag},
+	} {
+		cfg, err := Load("", c.flag, "", env(c.dir, home, c.vars))
+		if err != nil || cfg.ServerSource != c.source {
+			t.Errorf("%s: source %q, %v; want %q", c.name, cfg.ServerSource, err, c.source)
+		}
+		if (cfg.DefaultServer() != "") != (c.source == ServerFromDefault) {
+			t.Errorf("%s: DefaultServer() = %q", c.name, cfg.DefaultServer())
+		}
+		if (cfg.NoFile() != "") != (c.name == "no file") {
+			t.Errorf("%s: NoFile() = %q", c.name, cfg.NoFile())
+		}
+	}
+
+	fix := "run agora in the project's directory, whose .agora names the server, or set AGORA_SERVER=HOST:PORT"
+	cfg, _ := Load("", "", "", env(tmp, home, nil))
+	homeFile := filepath.Join(home, FileName)
+	if want := "no .agora was found from " + tmp + " upward, nor " + homeFile + ", so the server is the default, 127.0.0.1:7777: " + fix; cfg.DefaultServer() != want {
+		t.Errorf("DefaultServer() without a file = %q, want %q", cfg.DefaultServer(), want)
+	}
+	if want := "No .agora was found from " + tmp + " upward, nor " + homeFile + ", so agora used the default server, 127.0.0.1:7777: " + fix; cfg.NoFile() != want {
+		t.Errorf("NoFile() = %q, want %q", cfg.NoFile(), want)
+	}
+	cfg, _ = Load("", "", "", env("", "", nil))
+	if want := "No .agora was found from the working directory upward, so agora used the default server, 127.0.0.1:7777: " + fix; cfg.NoFile() != want {
+		t.Errorf("NoFile() without a directory or a home = %q, want %q", cfg.NoFile(), want)
+	}
+	cfg, _ = Load("", "", "", env(none, home, nil))
+	if want := filepath.Join(none, FileName) + " names no server, so the server is the default, 127.0.0.1:7777: set [server] in it, or set AGORA_SERVER=HOST:PORT"; cfg.DefaultServer() != want {
+		t.Errorf("DefaultServer() with a file = %q, want %q", cfg.DefaultServer(), want)
+	}
+}

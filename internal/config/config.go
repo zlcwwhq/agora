@@ -68,6 +68,66 @@ type Config struct {
 	Node string
 	// Author is [whoami] author, HARNESS/SESSION, or "".
 	Author string
+	// ServerSource is where Host and Port came from: one of the
+	// ServerFrom constants.
+	ServerSource string
+	// dir and home are where the search for the file started and the home
+	// directory, which DefaultServer names.
+	dir, home string
+}
+
+// Where the server's address came from, as api/config.md's "Where the
+// server comes from" says.
+const (
+	ServerFromFlag    = "flag"
+	ServerFromEnv     = "env"
+	ServerFromConfig  = "config"
+	ServerFromDefault = "default"
+)
+
+// DefaultServer says why the server is the default and how to name it
+// instead, or returns "" if it isn't the default.
+func (c Config) DefaultServer() string {
+	if c.ServerSource != ServerFromDefault {
+		return ""
+	}
+	addr := net.JoinHostPort(DefaultHost, strconv.Itoa(DefaultPort))
+	if c.Path != "" {
+		return fmt.Sprintf("%s names no server, so the server is the default, %s: set [server] in it, or set AGORA_SERVER=HOST:PORT", c.Path, addr)
+	}
+	return fmt.Sprintf("%s, so the server is the default, %s: %s", c.notFound(), addr, fixDefault)
+}
+
+// NoFile says, for a server that is the default because no file was found,
+// that none was, and how to name the server, or returns "" otherwise.
+func (c Config) NoFile() string {
+	if c.ServerSource != ServerFromDefault || c.Path != "" {
+		return ""
+	}
+	return fmt.Sprintf("%s, so agora used the default server, %s: %s",
+		upperFirst(c.notFound()), net.JoinHostPort(DefaultHost, strconv.Itoa(DefaultPort)), fixDefault)
+}
+
+const fixDefault = "run agora in the project's directory, whose " + FileName + " names the server, or set AGORA_SERVER=HOST:PORT"
+
+// notFound says where no file was found.
+func (c Config) notFound() string {
+	from := "the working directory"
+	if c.dir != "" {
+		from = c.dir
+	}
+	s := fmt.Sprintf("no %s was found from %s upward", FileName, from)
+	if c.home != "" {
+		s += ", nor " + filepath.Join(c.home, FileName)
+	}
+	return s
+}
+
+func upperFirst(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
 }
 
 // Addr returns the server's address, HOST:PORT.
@@ -84,17 +144,17 @@ func Load(flag, server, board string, env Env) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	c := Config{Path: path, Host: DefaultHost, Port: DefaultPort}
+	c := Config{Path: path, Host: DefaultHost, Port: DefaultPort, ServerSource: ServerFromDefault, dir: env.Dir, home: env.Home}
 	if path != "" {
 		f, err := Read(path)
 		if err != nil {
 			return Config{}, err
 		}
 		if f.Server.Host != "" {
-			c.Host = f.Server.Host
+			c.Host, c.ServerSource = f.Server.Host, ServerFromConfig
 		}
 		if f.Server.Port != 0 {
-			c.Port = f.Server.Port
+			c.Port, c.ServerSource = f.Server.Port, ServerFromConfig
 		}
 		c.Board, c.Node, c.Author = f.Board.ID, f.Whoami.Node, f.Whoami.Author
 	}
@@ -107,7 +167,7 @@ func Load(flag, server, board string, env Env) (Config, error) {
 		}
 		c.Board = o.value
 	}
-	for _, o := range []struct{ value, source string }{{env.Getenv("AGORA_SERVER"), "AGORA_SERVER"}, {server, "--server"}} {
+	for _, o := range []struct{ value, source, from string }{{env.Getenv("AGORA_SERVER"), "AGORA_SERVER", ServerFromEnv}, {server, "--server", ServerFromFlag}} {
 		if o.value == "" {
 			continue
 		}
@@ -115,7 +175,7 @@ func Load(flag, server, board string, env Env) (Config, error) {
 		if err != nil {
 			return Config{}, fmt.Errorf("%s: %w", o.source, err)
 		}
-		c.Host, c.Port = host, port
+		c.Host, c.Port, c.ServerSource = host, port, o.from
 	}
 	if n := env.Getenv("AGORA_NODE"); n != "" {
 		if !post.ValidNode(n) {
