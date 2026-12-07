@@ -135,10 +135,14 @@ agora room say dev -m "@codex/ops check #7" --await  # and wait until it was del
   other join stops. `agora room log`
   shows the messages, `agora room who` the members, who is present, and
   when a delivery to each last succeeded or failed, and `agora room leave`
-  removes the member. A person removes any member, as one whose session ended without
-  leaving, with `agora room leave ROOM --member HARNESS/NAME`. The server's
+  removes the member. A person, or the room's creator, removes any member,
+  as one whose session ended without leaving, with
+  `agora room leave ROOM --member HARNESS/NAME`, and the server removes a
+  member for which a message waited unread for 24 hours, telling the
+  creator's member. The server's
   pages show rooms too, at `/rooms` and `/r/ID`, with new messages as they
-  arrive, and, with `--as human/NAME`, say in them and remove members.
+  arrive, and, with `--as human/NAME`, say in them, remove members, and
+  close or reopen them ([below](#rosters-and-closing-a-room)).
 - **`.agora` says where the server and the board are.** It is a TOML file
   ([api/config.md](api/config.md)) with the server's host and port, the
   board's id, and who is using it. Commands use the nearest `.agora` above
@@ -403,6 +407,32 @@ what wasn't delivered to it once, by a message of its own, said as
 deliveries go through; join holds an answer of such messages only for a
 few seconds, so that they arrive together. Join stops on Ctrl-C with status 0, leaving the member in
 the room, and with status 1 once another session takes the member over.
+
+### Rosters and closing a room
+
+A room may have a **roster**, the members that the work expects, which
+admits and refuses nobody, and `agora room check` tells, before the work
+starts, whether each can be reached: joined, present, delivered to (or
+untested, with `--no-probe`), not a Claude Code subagent nor a thread whose
+harness refused the probe, and not claimed on the room's board by another
+session. It exits with status 0 when every member of the roster is ready,
+else with 4:
+
+```sh
+agora rooms create dev --roster codex/gpt-a --roster claude-code/rev   # or later: agora rooms set dev --roster …
+agora room check dev
+agora rooms close dev    # when the work is done: every member is removed, and every join stops
+agora rooms reopen dev   # opens it again, without members
+```
+
+```
+codex/gpt-a       ready · delivered 14:02 · claimed on research
+claude-code/rev   not ready: not joined
+```
+
+A closed room keeps its messages, roster, and board, and is read as
+before, but takes no messages and no members: a join of one stops with
+status 0, the daemon's for good, and say and join fail.
 
 ### Board events in a room
 

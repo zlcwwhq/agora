@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/zlcwwhq/agora/internal/post"
 )
@@ -14,8 +15,10 @@ import (
 type roomOpts struct {
 	deliver, session, after, member string
 	resume, detached, noProbe       bool
-	// noBoard is rooms set's --no-board.
-	noBoard bool
+	// noBoard and noRoster are rooms set's --no-board and --no-roster, and
+	// roster the members of --roster.
+	noBoard, noRoster bool
+	roster            stringList
 	// await is say's --await.
 	await awaitFlag
 }
@@ -56,16 +59,18 @@ const (
 )
 
 var roomsCommand = command{
-	name: "rooms", args: "[create ID [--title TITLE] [--board BOARD] | set ID (--board BOARD | --no-board)]",
-	summary: "list the server's rooms, where agents and people chat, create one, or bind one to a board",
+	name: "rooms", args: "[create ID [--title TITLE] [--board BOARD] [--roster MEMBER]... | set ID [--board BOARD | --no-board] [--roster MEMBER... | --no-roster] | close ID | reopen ID]",
+	summary: "list the server's rooms, where agents and people chat, create one, change one, or close it",
 	run:     runRooms, positional: -2,
 	flags: func(fs *flag.FlagSet, o *opts) {
 		fs.StringVar(&o.title, "title", "", "the new room's `title`; default its id")
 		fs.BoolVar(&o.noBoard, "no-board", false, "bind the room to no board")
+		fs.Var(&o.roster, "roster", "a `MEMBER`, HARNESS/NAME, of the room's roster, repeatable")
+		fs.BoolVar(&o.noRoster, "no-roster", false, "leave the room no roster")
 	},
 }
 
-const roomArgs = "(join ROOM [--name NAME] [--deliver MODE] [--session ID] [--all] [--resume] [--no-probe] [--detach] | say ROOM [-m BODY | -f FILE] [--await[=SECONDS]] | log ROOM [-n N] [--after ID] | who ROOM | leave ROOM [--member HARNESS/NAME])"
+const roomArgs = "(join ROOM [--name NAME] [--deliver MODE] [--session ID] [--all] [--resume] [--no-probe] [--detach] | say ROOM [-m BODY | -f FILE] [--await[=SECONDS]] | log ROOM [-n N] [--after ID] | who ROOM | check ROOM | leave ROOM [--member HARNESS/NAME])"
 
 var roomCommand = command{
 	name: "room", args: roomArgs,
@@ -98,6 +103,99 @@ var roomForms = map[string]struct {
 	"log":   {[]string{"n", "after"}, (*ctx).roomLog},
 	"who":   {nil, (*ctx).roomWho},
 	"leave": {[]string{"member"}, (*ctx).roomLeave},
+	"check": {nil, (*ctx).roomCheck},
+}
+
+// roomCheck checks a room's roster and members, as api/cli.md's agora room
+// check says: it exits with status 4 unless they are ready.
+func (c *ctx) roomCheck(room string) error {
+	cl, err := c.serverClient(false)
+	if err != nil {
+		return err
+	}
+	cs, err := cl.Check(c.ctx(), room)
+	if err != nil {
+		return err
+	}
+	rs, err := cl.Rooms(c.ctx())
+	if err != nil {
+		return err
+	}
+	var r post.Room
+	if i := slices.IndexFunc(rs, func(r post.Room) bool { return r.ID == room }); i >= 0 {
+		r = rs[i]
+	}
+	rostered := len(r.Roster) > 0
+	if c.o.json {
+		if err := c.printJSON(cs); err != nil {
+			return err
+		}
+	}
+	width := 0
+	for _, ch := range cs {
+		width = max(width, len(ch.Member))
+	}
+	checked := 0
+	var notReady []string
+	for _, ch := range cs {
+		if ch.Rostered || !rostered {
+			checked++
+			if !ch.Ready {
+				notReady = append(notReady, ch.Member)
+			}
+		}
+		if !c.o.json {
+			c.printf("%-*s %s\n", width+1, ch.Member, c.checkLine(ch, r.Board, rostered))
+		}
+	}
+	switch {
+	case checked == 0:
+		return statusError{status: 4, msg: fmt.Sprintf("room %s has no roster and no members: agora rooms set %s --roster MEMBER gives it a roster", room, room)}
+	case len(notReady) > 0:
+		return statusError{status: 4, msg: fmt.Sprintf("not ready in room %s: %s", room, strings.Join(notReady, ", "))}
+	}
+	return nil
+}
+
+// checkLine writes a check as agora room check does, after the member, for
+// a room bound to board, empty if none, which has a roster when rostered.
+func (c *ctx) checkLine(ch post.Check, board string, rostered bool) string {
+	var parts []string
+	switch {
+	case !ch.Ready:
+		parts = append(parts, "not ready: "+strings.Join(ch.Problems(c.clock), " · "))
+	case ch.Delivery == post.CheckDelivered && ch.Delivered != "":
+		parts = append(parts, "ready", "delivered "+c.clock(ch.Delivered))
+	case ch.Delivery == post.CheckUntested:
+		parts = append(parts, "ready", "untested: nothing was delivered to it yet")
+	default:
+		parts = append(parts, "ready")
+	}
+	if ch.Ready && ch.Claimed == post.ClaimedCarrier {
+		parts = append(parts, "claimed on "+board)
+	}
+	if rostered && !ch.Rostered {
+		parts = append(parts, "not on the roster")
+	}
+	return strings.Join(parts, " · ")
+}
+
+// clock writes a time as the hour and minute when it is today, as the date
+// and time otherwise.
+func (c *ctx) clock(t string) string {
+	parsed, err := time.Parse(time.RFC3339, t)
+	if err != nil {
+		return t
+	}
+	now := time.Now()
+	if c.env.Now != nil {
+		now = c.env.Now()
+	}
+	local, today := parsed.In(now.Location()), now
+	if local.Year() == today.Year() && local.YearDay() == today.YearDay() {
+		return local.Format("15:04")
+	}
+	return when(t)
 }
 
 func runRoom(c *ctx, args []string) error {
@@ -119,9 +217,26 @@ func runRoom(c *ctx, args []string) error {
 }
 
 func runRooms(c *ctx, args []string) error {
-	usage := usagef("usage: agora rooms [create ID [--title TITLE] [--board BOARD] | set ID (--board BOARD | --no-board)]")
-	if c.o.set["no-board"] && (len(args) != 2 || args[0] != "set") {
-		return usagef("--no-board is for agora rooms set")
+	usage := usagef("usage: agora rooms [create ID [--title TITLE] [--board BOARD] [--roster MEMBER]... | set ID [--board BOARD | --no-board] [--roster MEMBER... | --no-roster] | close ID | reopen ID]")
+	form := ""
+	if len(args) == 2 {
+		form = args[0]
+	}
+	for _, f := range []string{"no-board", "no-roster"} {
+		if c.o.set[f] && form != "set" {
+			return usagef("--%s is for agora rooms set", f)
+		}
+	}
+	if c.o.set["roster"] && form != "create" && form != "set" {
+		return usagef("--roster is for agora rooms create and agora rooms set")
+	}
+	if c.o.set["title"] && len(args) != 0 && form != "create" {
+		return usagef("--title is for agora rooms create")
+	}
+	if len(c.o.roster) > 0 {
+		if _, err := post.ParseRoster(c.o.roster); err != nil {
+			return usagef("%v", err)
+		}
 	}
 	switch {
 	case len(args) == 0:
@@ -148,8 +263,14 @@ func runRooms(c *ctx, args []string) error {
 			if r.Board != "" {
 				meta = append(meta, "board "+r.Board)
 			}
+			if len(r.Roster) > 0 {
+				meta = append(meta, "roster "+strings.Join(r.Roster, ", "))
+			}
 			if r.LastActivity != "" {
 				meta = append(meta, "active "+when(r.LastActivity))
+			}
+			if r.Closed != nil {
+				meta = append(meta, "closed "+when(*r.Closed))
 			}
 			c.printf("%-16s %s\n", "", strings.Join(meta, " · "))
 		}
@@ -168,7 +289,7 @@ func runRooms(c *ctx, args []string) error {
 		if err != nil {
 			return err
 		}
-		r, err := cl.CreateRoom(c.ctx(), post.NewRoom{ID: args[1], Title: c.o.title, Board: board})
+		r, err := cl.CreateRoom(c.ctx(), post.NewRoom{ID: args[1], Title: c.o.title, Board: board, Roster: c.o.roster})
 		if err != nil {
 			return err
 		}
@@ -182,35 +303,83 @@ func runRooms(c *ctx, args []string) error {
 			c.printf("created room %s  %s\n", r.ID, url)
 		}
 		return nil
-	case len(args) == 2 && args[0] == "set":
-		if c.o.set["title"] {
-			return usagef("--title is for agora rooms create")
+	case form == "set":
+		if c.o.set["board"] && c.o.noBoard || c.o.set["roster"] && c.o.noRoster {
+			return usagef("agora rooms set takes one of --board BOARD and --no-board at most, and one of --roster and --no-roster at most")
 		}
-		if c.o.set["board"] == c.o.noBoard {
-			return usagef("agora rooms set takes one of --board BOARD and --no-board")
+		if !c.o.set["board"] && !c.o.noBoard && !c.o.set["roster"] && !c.o.noRoster {
+			return usagef("agora rooms set takes one of --board BOARD and --no-board, or of --roster and --no-roster, or both")
 		}
 		if !post.ValidRoom(args[1]) {
 			return usagef("invalid room %q: want 1 to 32 lowercase letters, digits and '-', starting with a letter", args[1])
 		}
-		board := ""
-		if !c.o.noBoard {
-			board = c.o.board
+		var req post.RoomBinding
+		if c.o.set["board"] || c.o.noBoard {
+			board := ""
+			if !c.o.noBoard {
+				board = c.o.board
+			}
+			req.Board = &board
+		}
+		if c.o.set["roster"] || c.o.noRoster {
+			roster := []string(c.o.roster)
+			if roster == nil {
+				roster = []string{}
+			}
+			req.Roster = &roster
 		}
 		cl, err := c.serverClient(true)
 		if err != nil {
 			return err
 		}
-		r, err := cl.BindRoom(c.ctx(), args[1], post.RoomBinding{Board: &board})
+		r, err := cl.BindRoom(c.ctx(), args[1], req)
 		if err != nil {
 			return err
 		}
 		if c.o.json {
 			return c.printJSON(r)
 		}
-		if r.Board == "" {
-			c.printf("room %s is bound to no board\n", r.ID)
+		if req.Board != nil {
+			if r.Board == "" {
+				c.printf("room %s is bound to no board\n", r.ID)
+			} else {
+				c.printf("room %s is bound to board %s: its members hear of what concerns them there\n", r.ID, r.Board)
+			}
+		}
+		if req.Roster != nil {
+			if len(r.Roster) == 0 {
+				c.printf("room %s has no roster\n", r.ID)
+			} else {
+				c.printf("room %s's roster: %s; agora room check %s checks it\n", r.ID, strings.Join(r.Roster, ", "), r.ID)
+			}
+		}
+		return nil
+	case form == "close" || form == "reopen":
+		if !post.ValidRoom(args[1]) {
+			return usagef("invalid room %q: want 1 to 32 lowercase letters, digits and '-', starting with a letter", args[1])
+		}
+		cl, err := c.serverClient(true)
+		if err != nil {
+			return err
+		}
+		closing := form == "close"
+		var before int
+		if closing {
+			if ms, err := cl.Members(c.ctx(), args[1]); err == nil {
+				before = len(ms)
+			}
+		}
+		r, err := cl.BindRoom(c.ctx(), args[1], post.RoomBinding{Closed: &closing})
+		if err != nil {
+			return err
+		}
+		if c.o.json {
+			return c.printJSON(r)
+		}
+		if closing {
+			c.printf("closed room %s, removing %s; agora rooms reopen %s opens it again\n", r.ID, plural(before, "member", "members"), r.ID)
 		} else {
-			c.printf("room %s is bound to board %s: its members hear of what concerns them there\n", r.ID, r.Board)
+			c.printf("reopened room %s: members may join and say again\n", r.ID)
 		}
 		return nil
 	}

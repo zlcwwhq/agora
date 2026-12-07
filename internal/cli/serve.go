@@ -120,6 +120,18 @@ func runServe(c *ctx, _ []string) error {
 		stopDue()
 		<-dueDone
 	}()
+	// Members that nothing was delivered to for a day are removed while
+	// the server runs.
+	expire, stopExpire := context.WithCancel(ctx)
+	expireDone := make(chan struct{})
+	go func() {
+		defer close(expireDone)
+		st.RunExpire(expire, logf)
+	}()
+	defer func() {
+		stopExpire()
+		<-expireDone
+	}()
 	err = server.Run(ctx, ln, server.Options{
 		Store:     st,
 		Person:    person,

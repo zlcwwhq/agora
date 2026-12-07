@@ -21,6 +21,8 @@ const (
 	NotFound
 	// Conflict is a board whose id is taken.
 	Conflict
+	// Gone is a room that was closed.
+	Gone
 )
 
 // Error is an error of a kind.

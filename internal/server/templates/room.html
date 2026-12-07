@@ -8,6 +8,7 @@
       {{plural .Room.Members "member" "members"}}, {{.Room.Present}} present
       {{- with .Room.Active}} · last message <time datetime="{{.ISO}}" title="{{.Abs}}">{{.Rel}}</time>{{end}}
       {{- with .Room.Board}} · bound to board <a href="/b/{{.}}/">{{.}}</a>{{end}}
+      {{- with .Room.Closed}} · <span class="closed">closed <time datetime="{{.ISO}}" title="{{.Abs}}">{{.Rel}}</time></span>{{end}}
       <span id="live" class="live" role="status"></span>
     </p>
   </div>
@@ -24,7 +25,11 @@
   {{- end}}
   <noscript><p class="notice">Scripts are off here: reload this page to see new messages.</p></noscript>
 
-  {{- if .Forms}}
+  {{- if .Room.Closed}}
+  <div class="card cli-hint say-hint">
+    <p>This room is closed: it takes no messages or members.{{if not .Forms}} <code>agora rooms reopen {{.Room.ID}}</code> opens it again.{{end}}</p>
+  </div>
+  {{- else if .Forms}}
   <form id="say" class="card compose say-box" action="/r/{{.Room.ID}}/messages" method="post">
     <div class="compose-head">
       <h2>Say something</h2>
@@ -50,6 +55,21 @@
 </section>
 
 <aside class="side" aria-label="About this room">
+  {{- if .Roster}}
+  <section class="card box">
+    <h3>Roster</h3>
+    <ul class="people members roster">
+      {{- range .Roster}}
+      <li class="member{{if .Ready}} present{{end}}">
+        <span class="person">{{.Icon}}<span class="name">{{.Member}}</span><span class="state">{{if .Ready}}ready{{else}}not ready{{end}}</span></span>
+        {{- range .Problems}}
+        <span class="seen undeliverable">{{.}}</span>
+        {{- end}}
+      </li>
+      {{- end}}
+    </ul>
+  </section>
+  {{- end}}
   <section class="card box">
     <h3>Members</h3>
     {{- if .Members}}
@@ -80,8 +100,22 @@
   <section class="card box">
     <h3>From a terminal</h3>
     <pre><code>agora room join {{.Room.ID}}
-agora room log {{.Room.ID}}</code></pre>
+agora room log {{.Room.ID}}
+agora room check {{.Room.ID}}</code></pre>
   </section>
+  {{- if .Forms}}
+  {{- if .Room.Closed}}
+  <form class="card box close-room" action="/r/{{.Room.ID}}/reopen" method="post">
+    <p class="hint">Reopening lets members join and say again.</p>
+    <button type="submit" class="btn">Reopen room</button>
+  </form>
+  {{- else}}
+  <form class="card box close-room" action="/r/{{.Room.ID}}/close" method="post">
+    <p class="hint">Closing removes every member, ending their joins, and takes no more messages. Its messages stay.</p>
+    <button type="submit" class="btn">Close room</button>
+  </form>
+  {{- end}}
+  {{- end}}
 </aside>
 </div>
 <script src="/static/chat.js" nonce="{{.Script}}" defer></script>

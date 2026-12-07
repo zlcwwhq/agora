@@ -32,15 +32,41 @@ func (p *pages) routeRooms(mux *http.ServeMux) {
 	// Without a person, the address that removes members takes no method
 	// at all: 405, as the other forms' addresses answer their POST.
 	remove := handlers{http.MethodPost: nil}
+	closing := handlers{http.MethodPost: nil}
+	reopening := handlers{http.MethodPost: nil}
 	if p.forms {
 		rooms[http.MethodPost] = p.createRoom
 		say[http.MethodPost] = p.say
 		remove[http.MethodPost] = p.removeMember
+		closing[http.MethodPost] = p.closeRoom(true)
+		reopening[http.MethodPost] = p.closeRoom(false)
 	}
 	mux.HandleFunc("/rooms", p.handle(rooms))
 	mux.HandleFunc("/r/{room}", p.handle(handlers{http.MethodGet: p.room}))
 	mux.HandleFunc("/r/{room}/messages", p.handle(say))
 	mux.HandleFunc("/r/{room}/members/remove", p.handle(remove))
+	mux.HandleFunc("/r/{room}/close", p.handle(closing))
+	mux.HandleFunc("/r/{room}/reopen", p.handle(reopening))
+}
+
+// closeRoom returns the handler that closes a room, as the person, or, when
+// closed is false, reopens it.
+func (p *pages) closeRoom(closed bool) func(w http.ResponseWriter, r *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := p.readForm(w, r); !ok {
+			return
+		}
+		id := r.PathValue("room")
+		if err := post.CheckRoom(id); err != nil {
+			p.failRooms(w, r, http.StatusBadRequest, sentence(err.Error()), form{})
+			return
+		}
+		if _, err := p.s.Store.BindRoom(r.Context(), p.s.Person, id, post.RoomBinding{Closed: &closed}); err != nil {
+			p.roomFailed(w, r, err, form{})
+			return
+		}
+		http.Redirect(w, r, "/r/"+id, http.StatusSeeOther)
+	}
 }
 
 // chatPolicy is the Content-Security-Policy of a room's page: the one that
@@ -59,8 +85,9 @@ type roomRow struct {
 	Creator                    who
 	CreatorIcon                template.HTML
 	Created                    stamp
-	// Active is the time of the room's last message, or nil if it has none.
-	Active *stamp
+	// Active is the time of the room's last message, or nil if it has none,
+	// and Closed when it was closed, nil while it is open.
+	Active, Closed *stamp
 }
 
 func (p *pages) roomRow(r post.Room) roomRow {
@@ -72,6 +99,10 @@ func (p *pages) roomRow(r post.Room) roomRow {
 	if r.LastActivity != "" {
 		a := p.stamp(r.LastActivity)
 		row.Active = &a
+	}
+	if r.Closed != nil {
+		c := p.stamp(*r.Closed)
+		row.Closed = &c
 	}
 	return row
 }
@@ -198,6 +229,15 @@ func (p *pages) messageRows(ctx context.Context, ms []post.Message) ([]messageIt
 	return items, nil
 }
 
+// checkRow is a member of a room's roster as its page shows it, with its
+// check.
+type checkRow struct {
+	Member   string
+	Icon     template.HTML
+	Ready    bool
+	Problems []string
+}
+
 // memberRow is a room's member as its page shows it.
 type memberRow struct {
 	// Key is the member as HARNESS/NAME, in full, which the form that
@@ -229,6 +269,8 @@ type roomView struct {
 	Room     roomRow
 	Messages []messageItem
 	Members  []memberRow
+	// Roster is the room's roster, each member with its check.
+	Roster []checkRow
 	// After is the id of the last message shown, or 0, which the script asks
 	// for the messages after.
 	After int64
@@ -318,6 +360,18 @@ func (p *pages) showRoom(w http.ResponseWriter, r *http.Request, status int, id 
 			row.Via = m.Carrier
 		}
 		v.Members = append(v.Members, row)
+	}
+	if len(rooms[i].Roster) > 0 {
+		checks, err := p.s.Store.Check(ctx, id)
+		if err != nil {
+			p.roomFailed(w, r, err, f)
+			return
+		}
+		for _, c := range checks {
+			if c.Rostered {
+				v.Roster = append(v.Roster, checkRow{Member: c.Member, Icon: icon(strings.Split(c.Member, "/")[0]), Ready: c.Ready, Problems: c.Problems(func(t string) string { return p.stamp(t).Abs })})
+			}
+		}
 	}
 	w.Header().Set("Content-Security-Policy", chatPolicy(v.Script))
 	p.render(w, r, status, "room", v)

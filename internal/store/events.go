@@ -164,7 +164,7 @@ type spoken struct {
 // them.
 func (s *Store) sayEvent(ctx context.Context, tx *sql.Tx, board string, n int64, e spoken, isFor func(room string, pk int64, m memberRow, creator bool) (bool, error)) error {
 	type bound struct{ id, harness, session string }
-	rs, err := tx.QueryContext(ctx, "SELECT id, harness, session FROM rooms WHERE board = ? ORDER BY id", board)
+	rs, err := tx.QueryContext(ctx, "SELECT id, harness, session FROM rooms WHERE board = ? AND closed = '' ORDER BY id", board)
 	if err != nil {
 		return err
 	}

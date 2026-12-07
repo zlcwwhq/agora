@@ -81,13 +81,30 @@ func (p *presence) state(key string, now time.Time) (waiting, present bool) {
 
 // checkRoom fails unless the room exists.
 func checkRoom(ctx context.Context, q querier, room string) error {
+	_, err := roomClosed(ctx, q, room)
+	return err
+}
+
+// roomClosed returns when the room was closed, empty while it is open, and
+// fails unless it exists.
+func roomClosed(ctx context.Context, q querier, room string) (string, error) {
 	if err := post.CheckRoom(room); err != nil {
-		return err
+		return "", err
 	}
-	var one int
-	err := q.QueryRowContext(ctx, "SELECT 1 FROM rooms WHERE id = ?", room).Scan(&one)
+	var closed string
+	err := q.QueryRowContext(ctx, "SELECT closed FROM rooms WHERE id = ?", room).Scan(&closed)
 	if errors.Is(err, sql.ErrNoRows) {
-		return post.NoRoom(room)
+		return "", post.NoRoom(room)
+	}
+	return closed, err
+}
+
+// checkOpen fails unless the room exists and is open, with an error of kind
+// Gone for a closed one.
+func checkOpen(ctx context.Context, q querier, room string) error {
+	closed, err := roomClosed(ctx, q, room)
+	if err == nil && closed != "" {
+		err = post.Errorf(post.Gone, "room %s is closed: it takes no messages or members; agora rooms reopen %s opens it again", room, room)
 	}
 	return err
 }
@@ -113,12 +130,19 @@ func (s *Store) CreateRoom(ctx context.Context, who post.Identity, req post.NewR
 			return r, false, err
 		}
 	}
+	roster, err := post.ParseRoster(req.Roster)
+	if err != nil {
+		return r, false, err
+	}
 	var idem any
 	if req.Nonce != "" {
 		parts := []string{"room", who.Header(), req.Nonce, req.ID, title}
-		if req.Board != "" {
-			// As the key was before rooms had boards, without one.
+		if req.Board != "" || len(roster) > 0 {
+			// As the key was before rooms had boards and rosters, without.
 			parts = append(parts, req.Board)
+		}
+		if len(roster) > 0 {
+			parts = append(parts, strings.Join(req.Roster, " "))
 		}
 		sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 		idem = hex.EncodeToString(sum[:])
@@ -147,6 +171,9 @@ func (s *Store) CreateRoom(ctx context.Context, who post.Identity, req post.NewR
 				req.ID, title, s.stamp(), who.Harness, who.Session, who.Node, idem, board); err != nil {
 				return err
 			}
+			if err := setRoster(ctx, tx, req.ID, roster); err != nil {
+				return err
+			}
 			created = true
 		}
 		rs, err := s.rooms(ctx, tx, "WHERE r.id = ?", req.ID)
@@ -158,44 +185,112 @@ func (s *Store) CreateRoom(ctx context.Context, who post.Identity, req post.NewR
 	return r, created, err
 }
 
-// BindRoom binds a room to a board, or to none, as api/cli.md's agora rooms
-// set says: only its creator, matched by harness and session, and people
-// may.
-func (s *Store) BindRoom(ctx context.Context, who post.Identity, room string, req post.RoomBinding) (post.Room, error) {
-	var out post.Room
-	if req.Board == nil {
-		return out, post.Errorf(post.Invalid, "binding a room needs board: a board's id, or empty for none")
+// setRoster gives a room the roster, in place of the one that it had.
+func setRoster(ctx context.Context, tx *sql.Tx, room string, roster []post.MemberKey) error {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM room_roster WHERE room = ?", room); err != nil {
+		return err
 	}
-	board := *req.Board
-	if board != "" {
-		if err := post.CheckBoard(board); err != nil {
+	for _, k := range roster {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO room_roster (room, harness, name) VALUES (?, ?, ?)", room, k.Harness, k.Name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// rosterOf returns a room's roster, in its order.
+func rosterOf(ctx context.Context, q querier, room string) ([]post.MemberKey, error) {
+	rs, err := q.QueryContext(ctx, "SELECT harness, name FROM room_roster WHERE room = ? ORDER BY rowid", room)
+	if err != nil {
+		return nil, err
+	}
+	var out []post.MemberKey
+	for rs.Next() {
+		var k post.MemberKey
+		if err := rs.Scan(&k.Harness, &k.Name); err != nil {
+			_ = rs.Close()
+			return nil, err
+		}
+		out = append(out, k)
+	}
+	return out, rs.Close()
+}
+
+// BindRoom changes a room, as api/cli.md's agora rooms set, agora rooms
+// close, and agora rooms reopen say: binds it to a board, or to none, gives
+// it a roster, or none, and closes or reopens it. Only its creator, matched
+// by harness and session, and people may. Closing removes every member, so
+// that their joins stop.
+func (s *Store) BindRoom(ctx context.Context, who post.Identity, room string, req post.RoomBinding) (post.Room, error) {
+	// Requests that wait for a closed room's messages answer that it is.
+	defer s.roomWaits.notify()
+	var out post.Room
+	if req.Board == nil && req.Roster == nil && req.Closed == nil {
+		return out, post.Errorf(post.Invalid, "changing a room needs board, a board's id or empty for none, roster, or closed")
+	}
+	if req.Board != nil && *req.Board != "" {
+		if err := post.CheckBoard(*req.Board); err != nil {
+			return out, err
+		}
+	}
+	var roster []post.MemberKey
+	if req.Roster != nil {
+		var err error
+		if roster, err = post.ParseRoster(*req.Roster); err != nil {
 			return out, err
 		}
 	}
 	if err := post.CheckRoomIdentity(who); err != nil {
 		return out, err
 	}
+	what := "bind it to a board"
+	switch {
+	case req.Closed != nil && *req.Closed:
+		what = "close it"
+	case req.Closed != nil:
+		what = "reopen it"
+	case req.Roster != nil:
+		what = "give it a roster"
+	}
 	err := s.tx(ctx, func(tx *sql.Tx) error {
-		var harness, session string
-		err := tx.QueryRowContext(ctx, "SELECT harness, session FROM rooms WHERE id = ?", room).Scan(&harness, &session)
-		if errors.Is(err, sql.ErrNoRows) {
-			return post.NoRoom(room)
-		}
+		closed, err := roomClosed(ctx, tx, room)
 		if err != nil {
 			return err
 		}
-		if !who.IsPerson() && (who.Harness != harness || who.Session != session) {
-			return post.Errorf(post.Forbidden, "only room %s's creator, %s, and people may bind it to a board", room, post.Short(harness, session))
+		creator, ok, err := manages(ctx, tx, who, room)
+		if err != nil {
+			return err
 		}
-		var bound any
-		if board != "" {
-			if err := checkBoard(ctx, tx, board); err != nil {
+		if !ok {
+			return post.Errorf(post.Forbidden, "only room %s's creator, %s, and people (%s/...) may %s, and %s is neither", room, creator, post.Person, what, who.Author())
+		}
+		if req.Board != nil {
+			var bound any
+			if board := *req.Board; board != "" {
+				if err := checkBoard(ctx, tx, board); err != nil {
+					return err
+				}
+				bound = board
+			}
+			if _, err := tx.ExecContext(ctx, "UPDATE rooms SET board = ? WHERE id = ?", bound, room); err != nil {
 				return err
 			}
-			bound = board
 		}
-		if _, err := tx.ExecContext(ctx, "UPDATE rooms SET board = ? WHERE id = ?", bound, room); err != nil {
-			return err
+		if req.Roster != nil {
+			if err := setRoster(ctx, tx, room, roster); err != nil {
+				return err
+			}
+		}
+		switch {
+		case req.Closed == nil:
+		case *req.Closed && closed == "":
+			if err := s.closeRoom(ctx, tx, room); err != nil {
+				return err
+			}
+		case !*req.Closed && closed != "":
+			if _, err := tx.ExecContext(ctx, "UPDATE rooms SET closed = '' WHERE id = ?", room); err != nil {
+				return err
+			}
 		}
 		rs, err := s.rooms(ctx, tx, "WHERE r.id = ?", room)
 		if err == nil {
@@ -206,6 +301,16 @@ func (s *Store) BindRoom(ctx context.Context, who post.Identity, room string, re
 	return out, err
 }
 
+// closeRoom closes a room, removing every member, as api/cli.md's Closing
+// says.
+func (s *Store) closeRoom(ctx context.Context, tx *sql.Tx, room string) error {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM room_members WHERE room = ?", room); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, "UPDATE rooms SET closed = ? WHERE id = ?", s.stamp(), room)
+	return err
+}
+
 // Rooms returns every room, by last activity, newest first, then rooms
 // without messages by id.
 func (s *Store) Rooms(ctx context.Context) ([]post.Room, error) {
@@ -213,7 +318,7 @@ func (s *Store) Rooms(ctx context.Context) ([]post.Room, error) {
 }
 
 func (s *Store) rooms(ctx context.Context, q querier, where string, args ...any) ([]post.Room, error) {
-	rs, err := q.QueryContext(ctx, `SELECT r.id, r.title, r.created, r.harness, r.session, r.node, coalesce(r.board, ''),
+	rs, err := q.QueryContext(ctx, `SELECT r.id, r.title, r.created, r.harness, r.session, r.node, coalesce(r.board, ''), r.closed,
 		(SELECT count(*) FROM room_messages m WHERE m.room = r.id),
 		(SELECT count(*) FROM room_members b WHERE b.room = r.id),
 		coalesce((SELECT m.created FROM room_messages m WHERE m.room = r.id ORDER BY m.n DESC LIMIT 1), ''),
@@ -225,19 +330,30 @@ func (s *Store) rooms(ctx context.Context, q querier, where string, args ...any)
 	out := []post.Room{}
 	for rs.Next() {
 		var r post.Room
-		var harness, session, node string
+		var harness, session, node, closed string
 		var last sql.NullInt64
-		if err := rs.Scan(&r.ID, &r.Title, &r.Created, &harness, &session, &node, &r.Board, &r.Messages, &r.Members, &r.LastActivity, &last); err != nil {
+		if err := rs.Scan(&r.ID, &r.Title, &r.Created, &harness, &session, &node, &r.Board, &closed, &r.Messages, &r.Members, &r.LastActivity, &last); err != nil {
 			_ = rs.Close()
 			return nil, err
 		}
 		r.Creator = post.Author(harness, session, node)
+		if closed != "" {
+			r.Closed = &closed
+		}
 		out = append(out, r)
 	}
 	if err := rs.Close(); err != nil {
 		return nil, err
 	}
 	for i := range out {
+		roster, err := rosterOf(ctx, q, out[i].ID)
+		if err != nil {
+			return nil, err
+		}
+		out[i].Roster = []string{}
+		for _, k := range roster {
+			out[i].Roster = append(out[i].Roster, k.Full())
+		}
 		ms, err := s.members(ctx, q, out[i].ID)
 		if err != nil {
 			return nil, err
@@ -366,7 +482,7 @@ func asMember(ctx context.Context, q querier, room string, who post.Identity) (r
 	if err := post.CheckRoomIdentity(who); err != nil {
 		return roomAct{}, memberRow{}, err
 	}
-	if err := checkRoom(ctx, q, room); err != nil {
+	if err := checkOpen(ctx, q, room); err != nil {
 		return roomAct{}, memberRow{}, err
 	}
 	a, err := roomActor(ctx, q, room, who)
@@ -450,7 +566,7 @@ func (s *Store) Join(ctx context.Context, who post.Identity, room string, req po
 		return out, false, err
 	}
 	err = s.tx(ctx, func(tx *sql.Tx) error {
-		if err := checkRoom(ctx, tx, room); err != nil {
+		if err := checkOpen(ctx, tx, room); err != nil {
 			return err
 		}
 		cur, carries, err := carried(ctx, tx, room, who.Harness, who.Session)
@@ -524,8 +640,8 @@ func (s *Store) Leave(ctx context.Context, who post.Identity, room string) (post
 
 // RemoveMember removes the member k of a room, whoever carries it, with its
 // cursor, as if its carrier had left, as api/cli.md's agora room leave
-// --member says: who must be a person, or it fails with an error of kind
-// Forbidden, whatever the member.
+// --member says: who must be a person or the room's creator, or it fails
+// with an error of kind Forbidden, whatever the member.
 func (s *Store) RemoveMember(ctx context.Context, who post.Identity, room string, k post.MemberKey) (post.Member, error) {
 	// A request that waits for the member's messages answers that it is
 	// gone.
@@ -534,13 +650,17 @@ func (s *Store) RemoveMember(ctx context.Context, who post.Identity, room string
 	if err := post.CheckRoomIdentity(who); err != nil {
 		return out, err
 	}
-	if !who.IsPerson() {
-		return out, post.Errorf(post.Forbidden, "only people (%s/...) remove a room's members, and %s isn't one: agora room leave %s lets the member that it carries go",
-			post.Person, who.Author(), room)
-	}
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		if err := checkRoom(ctx, tx, room); err != nil {
 			return err
+		}
+		creator, ok, err := manages(ctx, tx, who, room)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return post.Errorf(post.Forbidden, "only people (%s/...) remove a room's members, and room %s's creator, %s; %s is neither: agora room leave %s lets the member that it carries go",
+				post.Person, room, creator, who.Author(), room)
 		}
 		m, ok, err := memberNamed(ctx, tx, room, k.Harness, k.Name)
 		if err != nil {
@@ -549,13 +669,31 @@ func (s *Store) RemoveMember(ctx context.Context, who post.Identity, room string
 		if !ok {
 			return post.Errorf(post.NotFound, "room %s has no member %s: agora room who %s lists its members", room, k.Full(), room)
 		}
-		if _, err := tx.ExecContext(ctx, "DELETE FROM room_members WHERE room = ? AND harness = ? AND name = ?", room, m.harness, m.name); err != nil {
-			return err
-		}
 		out = s.memberInfo(room, m)
-		return nil
+		return removeMember(ctx, tx, room, m)
 	})
 	return out, err
+}
+
+// removeMember removes the member m of a room, with its cursor.
+func removeMember(ctx context.Context, tx *sql.Tx, room string, m memberRow) error {
+	_, err := tx.ExecContext(ctx, "DELETE FROM room_members WHERE room = ? AND harness = ? AND name = ?", room, m.harness, m.name)
+	return err
+}
+
+// manages reports whether who is a person or the room's creator, matched by
+// harness and session, who alone manage the room, and returns the creator as
+// errors write it.
+func manages(ctx context.Context, q querier, who post.Identity, room string) (creator string, ok bool, err error) {
+	var harness, session string
+	if err := q.QueryRowContext(ctx, "SELECT harness, session FROM rooms WHERE id = ?", room).Scan(&harness, &session); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", false, post.NoRoom(room)
+		}
+		return "", false, err
+	}
+	creator = post.Short(harness, session)
+	return creator, who.IsPerson() || (who.Harness == harness && who.Session == session), nil
 }
 
 // Members returns a room's members, in the order in which they joined.
@@ -646,7 +784,7 @@ func (s *Store) Say(ctx context.Context, who post.Identity, room string, req pos
 		return out, false, post.Errorf(post.Invalid, "invalid nonce %q: want 1 to 128 ASCII letters, digits, '_' and '-'", req.Nonce)
 	}
 	err = s.tx(ctx, func(tx *sql.Tx) error {
-		if err := checkRoom(ctx, tx, room); err != nil {
+		if err := checkOpen(ctx, tx, room); err != nil {
 			return err
 		}
 		a, err := roomActor(ctx, tx, room, who)

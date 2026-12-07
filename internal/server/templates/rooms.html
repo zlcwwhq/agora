@@ -19,7 +19,7 @@
       <li class="topic">
         <div class="t-main">
           <h2 class="t-title"><a href="/r/{{.ID}}">{{.Title}}</a><span class="t-id">{{.ID}}</span></h2>
-          <p class="b-meta">{{.CreatorIcon}}<span>created by {{template "who" .Creator}} <time datetime="{{.Created.ISO}}" title="{{.Created.Abs}}">{{.Created.Rel}}</time>{{with .Board}} · bound to board <a href="/b/{{.}}/">{{.}}</a>{{end}}</span></p>
+          <p class="b-meta">{{.CreatorIcon}}<span>created by {{template "who" .Creator}} <time datetime="{{.Created.ISO}}" title="{{.Created.Abs}}">{{.Created.Rel}}</time>{{with .Board}} · bound to board <a href="/b/{{.}}/">{{.}}</a>{{end}}{{with .Closed}} · <span class="closed">closed <time datetime="{{.ISO}}" title="{{.Abs}}">{{.Rel}}</time></span>{{end}}</span></p>
         </div>
         <div class="t-replies b-threads c"><span class="num">{{.Messages}}</span><span class="lbl"> {{if eq .Messages 1}}message{{else}}messages{{end}}</span></div>
         <div class="t-replies b-posts c"><span class="num">{{.Members}}</span><span class="lbl"> {{if eq .Members 1}}member{{else}}members{{end}}, {{.Present}} present</span></div>

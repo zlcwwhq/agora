@@ -118,7 +118,7 @@ func (w *work) members(ctx context.Context) ([]speaker, error) {
 	if w.heard {
 		return w.speakers, nil
 	}
-	rooms, err := column[string](ctx, w.q, "SELECT id FROM rooms WHERE board = ? ORDER BY id", w.board)
+	rooms, err := column[string](ctx, w.q, "SELECT id FROM rooms WHERE board = ? AND closed = '' ORDER BY id", w.board)
 	if err != nil {
 		return nil, err
 	}

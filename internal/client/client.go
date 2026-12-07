@@ -180,6 +180,8 @@ func kind(status int) post.Kind {
 		return post.NotFound
 	case http.StatusConflict:
 		return post.Conflict
+	case http.StatusGone:
+		return post.Gone
 	}
 	return post.Other
 }

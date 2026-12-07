@@ -31,6 +31,12 @@ func (c *Client) BindRoom(ctx context.Context, room string, req post.RoomBinding
 	return out, c.do(ctx, http.MethodPatch, roomPath(room, ""), nil, req, &out)
 }
 
+// Check checks a room's roster and members, as agora room check.
+func (c *Client) Check(ctx context.Context, room string) ([]post.Check, error) {
+	var out []post.Check
+	return out, c.do(ctx, http.MethodGet, roomPath(room, "/check"), nil, nil, &out)
+}
+
 // Say says a message in a room, as agora room say.
 func (c *Client) Say(ctx context.Context, room string, req post.NewMessage) (post.Message, error) {
 	var out post.Message

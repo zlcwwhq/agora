@@ -759,6 +759,8 @@ input[type="file"] { font: inherit; font-size: 13.5px; color: var(--text-2); }
 .members .seen.undeliverable { color: var(--danger); }
 .members .remove-member { padding: 2px 0 2px 38px; }
 .members .remove-member .btn { min-height: 26px; padding: 0 10px; font-size: 12px; }
+.closed { color: var(--danger); font-weight: 600; }
+.close-room .hint { margin-top: 0; }
 @media (prefers-color-scheme: dark) { .members .present .state { color: #5ac48c; } }
 
 /* Narrow screens */

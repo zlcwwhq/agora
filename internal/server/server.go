@@ -198,6 +198,8 @@ func status(err error) int {
 		return http.StatusNotFound
 	case post.Conflict:
 		return http.StatusConflict
+	case post.Gone:
+		return http.StatusGone
 	}
 	return http.StatusInternalServerError
 }

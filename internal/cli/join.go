@@ -128,6 +128,11 @@ func (c *ctx) roomJoin(roomID string) error {
 	err = j.run(ctx)
 	// join says itself that the member was taken.
 	cl.Displaced = ""
+	if errors.Is(err, errClosed) {
+		// The room's work is over: that is no failure of join's.
+		fmt.Fprintf(log, "agora: %v\n", err)
+		return nil
+	}
 	return err
 }
 
@@ -202,9 +207,14 @@ type joiner struct {
 // errNothing is a round that found nothing to deliver.
 var errNothing = errors.New("nothing to deliver")
 
-// run delivers until ctx is done, which returns nil, or until the identity
-// no longer carries the member, which returns why. Other failures are said,
-// and tried again after a pause.
+// errClosed is the room that join delivers in being closed, which stops it
+// with exit status 0.
+var errClosed = errors.New("the room was closed")
+
+// run delivers until ctx is done, which returns nil, until the room is
+// closed, which returns an error that is errClosed, or until the identity no
+// longer carries the member, which returns why. Other failures are said, and
+// tried again after a pause.
 func (j *joiner) run(ctx context.Context) error {
 	failures := 0
 	for {
@@ -218,6 +228,8 @@ func (j *joiner) run(ctx context.Context) error {
 				j.ok()
 			}
 			continue
+		case post.KindOf(err) == post.Gone:
+			return fmt.Errorf("stopped delivering to %s in room %s: %w: %v", j.member, j.room, errClosed, err)
 		case lost(err):
 			return fmt.Errorf("stopped delivering to %s in room %s: %w", j.member, j.room, err)
 		case errors.Is(err, harness.ErrNamedPipe):

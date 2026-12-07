@@ -15,8 +15,8 @@ import (
 type RoomStore interface {
 	Rooms(ctx context.Context) ([]post.Room, error)
 	CreateRoom(ctx context.Context, who post.Identity, req post.NewRoom) (post.Room, bool, error)
-	// BindRoom binds a room to a board, or to none, as its creator or a
-	// person.
+	// BindRoom binds a room to a board, or to none, gives it a roster, and
+	// closes or reopens it, as its creator or a person.
 	BindRoom(ctx context.Context, who post.Identity, room string, req post.RoomBinding) (post.Room, error)
 	// ResolveRoom returns the actor that who acts as in a room, renewing
 	// the last activity and the presence of the member that it carries.
@@ -40,6 +40,9 @@ type RoomStore interface {
 	// Receipts returns the receipts of a room's message id, waiting up to
 	// wait while a recipient is pending.
 	Receipts(ctx context.Context, room string, id int64, wait time.Duration) (post.Receipts, error)
+	// Check reports the members of a room's roster, and its other members,
+	// as agora room check.
+	Check(ctx context.Context, room string) ([]post.Check, error)
 }
 
 func (s *server) routeRoomAPI(mux *http.ServeMux) {
@@ -57,6 +60,7 @@ func (s *server) routeRoomAPI(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+r+"/seen", s.apiSeen)
 	mux.HandleFunc("POST "+r+"/failed", s.apiFailed)
 	mux.HandleFunc("GET "+r+"/messages/{id}/receipts", s.apiReceipts)
+	mux.HandleFunc("GET "+r+"/check", s.apiCheck)
 	for path, allow := range map[string]string{
 		"/api/rooms":                    "GET, HEAD, POST",
 		r:                               "PATCH",
@@ -68,6 +72,7 @@ func (s *server) routeRoomAPI(mux *http.ServeMux) {
 		r + "/seen":                     "POST",
 		r + "/failed":                   "POST",
 		r + "/messages/{id}/receipts":   "GET, HEAD",
+		r + "/check":                    "GET, HEAD",
 	} {
 		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Allow", allow)
@@ -263,6 +268,19 @@ func (s *server) apiMembers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, ms)
+}
+
+func (s *server) apiCheck(w http.ResponseWriter, r *http.Request) {
+	room, ok := pathRoom(w, r)
+	if !ok {
+		return
+	}
+	cs, err := s.Store.Check(r.Context(), room)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, cs)
 }
 
 func (s *server) apiJoin(w http.ResponseWriter, r *http.Request) {

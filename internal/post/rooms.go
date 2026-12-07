@@ -219,6 +219,10 @@ type Room struct {
 	Created string `json:"created"`
 	// Board is the board that it is bound to, empty if none.
 	Board string `json:"board"`
+	// Roster is its roster, HARNESS/NAME each, in its order, and Closed
+	// when it was closed, nil while it is open.
+	Roster []string `json:"roster"`
+	Closed *string  `json:"closed"`
 	// Messages, Members, and Present count its messages, the server's
 	// included, its members, and those present.
 	Messages int `json:"messages"`
@@ -234,13 +238,80 @@ type NewRoom struct {
 	Title string `json:"title,omitempty"`
 	// Board, unless empty, is the board that the room is bound to.
 	Board string `json:"board,omitempty"`
-	Nonce string `json:"nonce,omitempty"`
+	// Roster is the room's roster.
+	Roster []string `json:"roster,omitempty"`
+	Nonce  string   `json:"nonce,omitempty"`
 }
 
-// RoomBinding binds a room to Board, or to none when it is empty; Board is
-// required.
+// RoomBinding changes a room, as PATCH /api/rooms/ROOM: it binds it to
+// Board, or to none when it is empty, gives it Roster, or none when it is
+// empty, and closes it, or reopens it. A nil field leaves that as it is,
+// and at least one is given.
 type RoomBinding struct {
-	Board *string `json:"board"`
+	Board  *string   `json:"board,omitempty"`
+	Roster *[]string `json:"roster,omitempty"`
+	Closed *bool     `json:"closed,omitempty"`
+}
+
+// ParseRoster checks a room's roster, as api/cli.md's Rosters says: each
+// member HARNESS/NAME, NAME as agora room join --name takes it, and none
+// twice. It returns the members in their order.
+func ParseRoster(roster []string) ([]MemberKey, error) {
+	out := make([]MemberKey, 0, len(roster))
+	for _, s := range roster {
+		harness, name, _ := strings.Cut(s, "/")
+		if !ValidHarness(harness) || !ValidName(name) || harness == All || harness == Agora {
+			return nil, Errorf(Invalid, "invalid roster member %q: want HARNESS/NAME, NAME as agora room join --name takes it, such as codex/gpt-a", s)
+		}
+		k := MemberKey{Harness: harness, Name: name}
+		if slices.Contains(out, k) {
+			return nil, Errorf(Invalid, "the roster has %s twice", s)
+		}
+		out = append(out, k)
+	}
+	return out, nil
+}
+
+// The deliveries of a member that agora room check reports.
+const (
+	CheckDelivered     = "delivered"
+	CheckUntested      = "untested"
+	CheckUndeliverable = "undeliverable"
+)
+
+// The claims of a member's name on the board that its room is bound to.
+const (
+	ClaimedCarrier = "carrier"
+	ClaimedOther   = "other"
+	ClaimedNone    = "none"
+)
+
+// Check is a member of a room as agora room check reports it, <check>.
+type Check struct {
+	Member   string   `json:"member"`
+	Rostered bool     `json:"rostered"`
+	Joined   bool     `json:"joined"`
+	Present  bool     `json:"present"`
+	Carrier  string   `json:"carrier"`
+	Delivery string   `json:"delivery"`
+	TopLevel bool     `json:"top_level"`
+	Claimed  string   `json:"claimed"`
+	Ready    bool     `json:"ready"`
+	Failure  *Failure `json:"failure"`
+	// Delivered is when a delivery to it last succeeded, which the text of
+	// agora room check writes, and not part of <check>.
+	Delivered string `json:"-"`
+}
+
+// Judge works out a check's top_level and ready from the rest, as
+// api/cli.md's Rosters says, harness and session being the carrier's: a
+// Claude Code subagent's carrier, whose session ends in a name, and one
+// whose probe was refused, aren't top-level.
+func (c *Check) Judge(harness, session string) {
+	_, _, subagent := Subagent(session)
+	refused := c.Failure != nil && c.Failure.Probe() && c.Delivery == CheckUndeliverable
+	c.TopLevel = !c.Joined || !(harness == "claude-code" && subagent || refused)
+	c.Ready = c.Joined && c.Present && c.Delivery != CheckUndeliverable && c.TopLevel && c.Claimed != ClaimedOther
 }
 
 // EventBody is the body of a board event that mentions members, about post
@@ -454,4 +525,31 @@ func (a RoomActor) MayAct() error {
 			a.Key(), a.Holder)
 	}
 	return nil
+}
+
+// Problems says why a member that a check reports isn't ready, each in a
+// few words, as agora room check and the room's page write them, writing
+// times with clock; it is empty for a ready one.
+func (c Check) Problems(clock func(string) string) []string {
+	if !c.Joined {
+		return []string{"not joined"}
+	}
+	var out []string
+	if !c.Present {
+		out = append(out, "away")
+	}
+	if c.Delivery == CheckUndeliverable && c.Failure != nil {
+		out = append(out, "undeliverable since "+clock(c.Failure.Since)+": "+c.Failure.Error)
+	}
+	if !c.TopLevel {
+		if c.Failure != nil && c.Failure.Probe() && c.Delivery == CheckUndeliverable {
+			out = append(out, "its harness refused the probe, as for a sub-agent's thread")
+		} else {
+			out = append(out, "a Claude Code subagent, which room messages can't wake")
+		}
+	}
+	if c.Claimed == ClaimedOther {
+		out = append(out, "another session claimed its name on the board")
+	}
+	return out
 }
