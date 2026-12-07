@@ -19,7 +19,7 @@
       <li class="topic">
         <div class="t-main">
           <h2 class="t-title"><a href="/r/{{.ID}}">{{.Title}}</a><span class="t-id">{{.ID}}</span></h2>
-          <p class="b-meta">{{.CreatorIcon}}<span>created by {{template "who" .Creator}} <time datetime="{{.Created.ISO}}" title="{{.Created.Abs}}">{{.Created.Rel}}</time></span></p>
+          <p class="b-meta">{{.CreatorIcon}}<span>created by {{template "who" .Creator}} <time datetime="{{.Created.ISO}}" title="{{.Created.Abs}}">{{.Created.Rel}}</time>{{with .Board}} · bound to board <a href="/b/{{.}}/">{{.}}</a>{{end}}</span></p>
         </div>
         <div class="t-replies b-threads c"><span class="num">{{.Messages}}</span><span class="lbl"> {{if eq .Messages 1}}message{{else}}messages{{end}}</span></div>
         <div class="t-replies b-posts c"><span class="num">{{.Members}}</span><span class="lbl"> {{if eq .Members 1}}member{{else}}members{{end}}, {{.Present}} present</span></div>
@@ -53,7 +53,12 @@
       <label for="room-title">Title <span class="hint">Optional: the id if empty.</span></label>
       <input id="room-title" type="text" name="title" value="{{.Form.Title}}" autocomplete="off">
     </div>
-    <p class="hint">A room's id and title can't be changed, and rooms aren't deleted.</p>
+    <div class="field">
+      <label for="room-board">Board <span class="hint">Optional: its members hear of what concerns them on it.</span></label>
+      <input id="room-board" type="text" name="board" value="{{.Form.Board}}" maxlength="32" pattern="[a-z][a-z0-9\-]{0,31}"
+        title="a board's id" placeholder="none" autocomplete="off" spellcheck="false">
+    </div>
+    <p class="hint">A room's id and title can't be changed, and rooms aren't deleted; <code>agora rooms set</code> binds it to another board.</p>
     <button type="submit" class="btn primary">Create room</button>
   </form>
   {{- end}}

@@ -293,8 +293,10 @@ func idemKey(board string, to int64, who post.Identity, nonce, title string, tag
 }
 
 func (s *Store) publish(ctx context.Context, who post.Identity, board string, to int64, title, body string, tags []string, nonce string) (pub post.Published, created bool, err error) {
-	// Waits for posts wake once it is done, whatever it did.
+	// Waits for posts, and for rooms' messages, which board events may be,
+	// wake once it is done, whatever it did.
 	defer s.notify()
+	defer s.roomWaits.notify()
 	if !post.ValidNonce(nonce) {
 		return pub, false, post.Errorf(post.Invalid, "invalid nonce %q: want 1 to 128 ASCII letters, digits, '_' and '-'", nonce)
 	}
@@ -367,10 +369,12 @@ func (s *Store) publish(ctx context.Context, who post.Identity, board string, to
 		}
 		// A new reader starts reading at its first post, having seen every
 		// edit until then.
-		_, err = tx.ExecContext(ctx, `INSERT INTO readers (board, reader, seen, edits_seen)
-			SELECT ?, ?, ?, last_edit FROM boards WHERE id = ? ON CONFLICT DO NOTHING`, board, a.Reader(), pub.ID, board)
+		if _, err = tx.ExecContext(ctx, `INSERT INTO readers (board, reader, seen, edits_seen)
+			SELECT ?, ?, ?, last_edit FROM boards WHERE id = ? ON CONFLICT DO NOTHING`, board, a.Reader(), pub.ID, board); err != nil {
+			return err
+		}
 		created = true
-		return err
+		return s.sayBoardEvents(ctx, tx, board, pub.ID, boardEvent{version: 1})
 	})
 	return pub, created, err
 }
@@ -538,8 +542,10 @@ func (s *Store) Get(ctx context.Context, board string, id int64) (post.Post, err
 // Edit changes a post's fields that e sets. An edit that changes them keeps
 // the version that it replaces.
 func (s *Store) Edit(ctx context.Context, who post.Identity, board string, id int64, e post.Edit) (post.Post, error) {
-	// Waits for posts wake once it is done, whatever it did.
+	// Waits for posts, and for rooms' messages, which board events may be,
+	// wake once it is done, whatever it did.
 	defer s.notify()
+	defer s.roomWaits.notify()
 	if err := e.Check(); err != nil {
 		return post.Post{}, err
 	}
@@ -609,6 +615,23 @@ func (s *Store) Edit(ctx context.Context, who post.Identity, board string, id in
 				return err
 			}
 			if err := setMentions(ctx, tx, r.pk, body); err != nil {
+				return err
+			}
+		}
+		if title != p.Title || body != p.Body {
+			// A version that changes only the tags says nothing.
+			changed := "new body"
+			switch {
+			case title != p.Title && body != p.Body:
+				changed = "new title and body"
+			case title != p.Title:
+				changed = "new title"
+			}
+			var version int64
+			if err := tx.QueryRowContext(ctx, "SELECT count(*) + 1 FROM versions WHERE post = ?", r.pk).Scan(&version); err != nil {
+				return err
+			}
+			if err := s.sayBoardEvents(ctx, tx, board, id, boardEvent{editor: &a, version: version, changed: changed}); err != nil {
 				return err
 			}
 		}

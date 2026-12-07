@@ -742,6 +742,10 @@ input[type="file"] { font: inherit; font-size: 13.5px; color: var(--text-2); }
 .msg-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 9px 14px 0; font-size: 14px; }
 .msg .body { padding: 4px 14px 2px; font-size: 14.5px; line-height: 1.6; }
 .md span.mention { font-weight: 600; color: var(--accent); }
+.event-post { font-size: 13px; color: var(--text-3); }
+.msg-events { list-style: none; scroll-margin-top: 80px; }
+.events > summary { cursor: pointer; margin-left: 42px; padding: 4px 0; font-size: 13px; color: var(--text-3); }
+.events > .messages { margin-top: 6px; }
 .earlier { margin: 0 0 14px; }
 .empty-log { padding: 28px 18px; text-align: center; margin: 0; }
 .messages:has(> li) ~ .empty-log { display: none; }

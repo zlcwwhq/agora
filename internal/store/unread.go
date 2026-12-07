@@ -67,6 +67,15 @@ func forMeSQL(a post.Actor) (string, []any) {
 		or = append(or, "EXISTS (SELECT 1 FROM posts o WHERE (o.pk = coalesce(p.thread, p.pk) OR o.thread = coalesce(p.thread, p.pk)) AND "+own+")")
 		args = append(args, ownArgs...)
 	}
+	mentions, mentionArgs := mentionsMeSQL(a)
+	or = append(or, mentions)
+	return "(" + strings.Join(or, " OR ") + ")", append(args, mentionArgs...)
+}
+
+// mentionsMeSQL is the condition that p mentions the actor, as
+// api/cli.md's Mentions says. A session that a name adopted keeps only the
+// mentions of its whole harness.
+func mentionsMeSQL(a post.Actor) (string, []any) {
 	match := []string{"m.session = ''"}
 	var matchArgs []any
 	prefixes := []string{a.Session}
@@ -86,9 +95,8 @@ func forMeSQL(a post.Actor) (string, []any) {
 		}
 		match = append(match, "(("+strings.Join(alts, " OR ")+") AND "+notNameSQL+")")
 	}
-	or = append(or, "EXISTS (SELECT 1 FROM mentions m WHERE m.post = p.pk AND m.harness = ? AND ("+strings.Join(match, " OR ")+"))")
-	args = append(append(args, a.Harness), matchArgs...)
-	return "(" + strings.Join(or, " OR ") + ")", args
+	return "EXISTS (SELECT 1 FROM mentions m WHERE m.post = p.pk AND m.harness = ? AND (" + strings.Join(match, " OR ") + "))",
+		append([]any{a.Harness}, matchArgs...)
 }
 
 // cursor is what a reader has seen of a board, but for its seen marks.

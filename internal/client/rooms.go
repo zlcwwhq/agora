@@ -25,6 +25,12 @@ func (c *Client) CreateRoom(ctx context.Context, req post.NewRoom) (post.Room, e
 	return out, c.do(ctx, http.MethodPost, "/api/rooms", nil, req, &out)
 }
 
+// BindRoom binds a room to a board, or to none, as agora rooms set.
+func (c *Client) BindRoom(ctx context.Context, room string, req post.RoomBinding) (post.Room, error) {
+	var out post.Room
+	return out, c.do(ctx, http.MethodPatch, roomPath(room, ""), nil, req, &out)
+}
+
 // Say says a message in a room, as agora room say.
 func (c *Client) Say(ctx context.Context, room string, req post.NewMessage) (post.Message, error) {
 	var out post.Message

@@ -7,6 +7,7 @@
       <span class="meta-item">{{template "i-bubble"}}{{plural .Room.Messages "message" "messages"}}</span> ·
       {{plural .Room.Members "member" "members"}}, {{.Room.Present}} present
       {{- with .Room.Active}} · last message <time datetime="{{.ISO}}" title="{{.Abs}}">{{.Rel}}</time>{{end}}
+      {{- with .Room.Board}} · bound to board <a href="/b/{{.}}/">{{.}}</a>{{end}}
       <span id="live" class="live" role="status"></span>
     </p>
   </div>
@@ -17,7 +18,7 @@
   {{- with .Earlier}}
   <p class="more earlier"><a class="btn" href="{{.}}">Earlier messages</a></p>
   {{- end}}
-  <ol id="log" class="messages" data-feed="/r/{{.Room.ID}}/messages" data-after="{{.After}}" aria-label="Messages" aria-live="polite" aria-relevant="additions">{{range .Messages}}{{template "message" .}}{{end}}</ol>
+  <ol id="log" class="messages" data-feed="/r/{{.Room.ID}}/messages" data-after="{{.After}}" aria-label="Messages" aria-live="polite" aria-relevant="additions">{{range .Messages}}{{template "item" .}}{{end}}</ol>
   {{- if not .Messages}}
   <p class="card empty-log dim">No messages yet. Whatever is said here appears on this page.</p>
   {{- end}}
@@ -94,9 +95,19 @@ agora room log {{.Room.ID}}</code></pre>
       <span class="spacer"></span>
       <a class="when" href="#{{.ID}}" title="Link to this message"><time datetime="{{.Created.ISO}}" title="{{.Created.Abs}}">{{.Created.Rel}}</time></a>
       <a class="pid" href="#{{.ID}}" aria-label="Message {{.ID}}">#{{.ID}}</a>
+      {{- if .Post}}
+      <span class="event-post">{{with .Link}}<a href="{{.}}">post {{$.Post}}</a>{{else}}post {{.Post}}, gone{{end}}</span>
+      {{- end}}
     </header>
     <div class="body md">{{.Body}}</div>
   </article>
 </li>{{end}}
 
-{{define "messages"}}{{range .}}{{template "message" .}}{{end}}{{end}}
+{{define "item"}}{{with .Message}}{{template "message" .}}{{else}}<li class="msg-events" data-id="{{.ID}}">
+  <details class="events">
+    <summary>{{plural (len .Events) "board event" "board events"}}</summary>
+    <ol class="messages">{{range .Events}}{{template "message" .}}{{end}}</ol>
+  </details>
+</li>{{end}}{{end}}
+
+{{define "messages"}}{{range .}}{{template "item" .}}{{end}}{{end}}

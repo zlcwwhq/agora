@@ -39,6 +39,10 @@ func entryOf(p Post) Entry {
 	return Entry{ID: p.ID, Author: p.Author, ReplyTo: p.ReplyTo, Words: Words(p.Body), Step: p.Step, Marks: marks, Opening: opening(p.Body)}
 }
 
+// Opening is what board events say a post is about: its opening, as agora
+// show writes it.
+func Opening(s string) string { return opening(s) }
+
 // opening quotes the first OpeningWords words of s, its white space
 // collapsed, ending with … if s has more.
 func opening(s string) string {

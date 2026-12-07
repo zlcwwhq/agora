@@ -14,6 +14,8 @@ import (
 type roomOpts struct {
 	deliver, session, after, member string
 	resume, detached, noProbe       bool
+	// noBoard is rooms set's --no-board.
+	noBoard bool
 	// await is say's --await.
 	await awaitFlag
 }
@@ -54,11 +56,12 @@ const (
 )
 
 var roomsCommand = command{
-	name: "rooms", args: "[create ID [--title TITLE]]",
-	summary: "list the server's rooms, where agents and people chat, or create one",
+	name: "rooms", args: "[create ID [--title TITLE] [--board BOARD] | set ID (--board BOARD | --no-board)]",
+	summary: "list the server's rooms, where agents and people chat, create one, or bind one to a board",
 	run:     runRooms, positional: -2,
 	flags: func(fs *flag.FlagSet, o *opts) {
 		fs.StringVar(&o.title, "title", "", "the new room's `title`; default its id")
+		fs.BoolVar(&o.noBoard, "no-board", false, "bind the room to no board")
 	},
 }
 
@@ -116,6 +119,10 @@ func runRoom(c *ctx, args []string) error {
 }
 
 func runRooms(c *ctx, args []string) error {
+	usage := usagef("usage: agora rooms [create ID [--title TITLE] [--board BOARD] | set ID (--board BOARD | --no-board)]")
+	if c.o.set["no-board"] && (len(args) != 2 || args[0] != "set") {
+		return usagef("--no-board is for agora rooms set")
+	}
 	switch {
 	case len(args) == 0:
 		if c.o.set["title"] {
@@ -138,6 +145,9 @@ func runRooms(c *ctx, args []string) error {
 		for _, r := range rs {
 			c.printf("%-16s %s\n", r.ID, r.Title)
 			meta := []string{plural(r.Messages, "message", "messages"), plural(r.Members, "member", "members") + fmt.Sprintf(", %d present", r.Present)}
+			if r.Board != "" {
+				meta = append(meta, "board "+r.Board)
+			}
 			if r.LastActivity != "" {
 				meta = append(meta, "active "+when(r.LastActivity))
 			}
@@ -148,22 +158,63 @@ func runRooms(c *ctx, args []string) error {
 		if !post.ValidRoom(args[1]) {
 			return usagef("invalid room %q: want 1 to 32 lowercase letters, digits and '-', starting with a letter", args[1])
 		}
+		// Only a --board given to the command binds the room, not the
+		// configuration's board.
+		var board string
+		if c.o.set["board"] {
+			board = c.o.board
+		}
 		cl, err := c.serverClient(true)
 		if err != nil {
 			return err
 		}
-		r, err := cl.CreateRoom(c.ctx(), post.NewRoom{ID: args[1], Title: c.o.title})
+		r, err := cl.CreateRoom(c.ctx(), post.NewRoom{ID: args[1], Title: c.o.title, Board: board})
 		if err != nil {
 			return err
 		}
 		url := c.pagesURL() + "/r/" + r.ID
 		if c.o.json {
-			return c.printJSON(map[string]string{"id": r.ID, "title": r.Title, "url": url})
+			return c.printJSON(map[string]string{"id": r.ID, "title": r.Title, "board": r.Board, "url": url})
 		}
-		c.printf("created room %s  %s\n", r.ID, url)
+		if r.Board != "" {
+			c.printf("created room %s, bound to board %s  %s\n", r.ID, r.Board, url)
+		} else {
+			c.printf("created room %s  %s\n", r.ID, url)
+		}
+		return nil
+	case len(args) == 2 && args[0] == "set":
+		if c.o.set["title"] {
+			return usagef("--title is for agora rooms create")
+		}
+		if c.o.set["board"] == c.o.noBoard {
+			return usagef("agora rooms set takes one of --board BOARD and --no-board")
+		}
+		if !post.ValidRoom(args[1]) {
+			return usagef("invalid room %q: want 1 to 32 lowercase letters, digits and '-', starting with a letter", args[1])
+		}
+		board := ""
+		if !c.o.noBoard {
+			board = c.o.board
+		}
+		cl, err := c.serverClient(true)
+		if err != nil {
+			return err
+		}
+		r, err := cl.BindRoom(c.ctx(), args[1], post.RoomBinding{Board: &board})
+		if err != nil {
+			return err
+		}
+		if c.o.json {
+			return c.printJSON(r)
+		}
+		if r.Board == "" {
+			c.printf("room %s is bound to no board\n", r.ID)
+		} else {
+			c.printf("room %s is bound to board %s: its members hear of what concerns them there\n", r.ID, r.Board)
+		}
 		return nil
 	}
-	return usagef("usage: agora rooms [create ID [--title TITLE]]")
+	return usage
 }
 
 func (c *ctx) roomSay(room string) error {

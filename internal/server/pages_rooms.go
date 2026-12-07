@@ -52,7 +52,9 @@ func chatPolicy(nonce string) string {
 
 // roomRow is a room in the list of rooms, and the head of a room's page.
 type roomRow struct {
-	ID, Title                  string
+	ID, Title string
+	// Board is the board that it is bound to, empty if none.
+	Board                      string
 	Messages, Members, Present int
 	Creator                    who
 	CreatorIcon                template.HTML
@@ -64,7 +66,7 @@ type roomRow struct {
 func (p *pages) roomRow(r post.Room) roomRow {
 	creator := parseWho(r.Creator)
 	row := roomRow{
-		ID: r.ID, Title: r.Title, Messages: r.Messages, Members: r.Members, Present: r.Present,
+		ID: r.ID, Title: r.Title, Board: r.Board, Messages: r.Messages, Members: r.Members, Present: r.Present,
 		Creator: creator, CreatorIcon: icon(creator.Harness), Created: p.stamp(r.Created),
 	}
 	if r.LastActivity != "" {
@@ -77,7 +79,7 @@ func (p *pages) roomRow(r post.Room) roomRow {
 // roomForm is what the form that creates a room holds, with the nonce that
 // keeps it from creating the room twice.
 type roomForm struct {
-	ID, Title, Reason, Nonce string
+	ID, Title, Board, Reason, Nonce string
 }
 
 // roomsView is the data of /rooms.
@@ -116,9 +118,9 @@ func (p *pages) createRoom(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	f := roomForm{ID: r.PostForm.Get("id"), Title: typed.Title, Nonce: typed.Nonce}
-	room, _, err := p.s.Store.CreateRoom(r.Context(), p.s.Person, post.NewRoom{ID: f.ID, Title: f.Title, Nonce: f.Nonce})
-	if k := post.KindOf(err); k == post.Invalid || k == post.Conflict {
+	f := roomForm{ID: r.PostForm.Get("id"), Title: typed.Title, Board: strings.TrimSpace(r.PostForm.Get("board")), Nonce: typed.Nonce}
+	room, _, err := p.s.Store.CreateRoom(r.Context(), p.s.Person, post.NewRoom{ID: f.ID, Title: f.Title, Board: f.Board, Nonce: f.Nonce})
+	if k := post.KindOf(err); k == post.Invalid || k == post.Conflict || (k == post.NotFound && f.Board != "") {
 		f.Reason = sentence(err.Error())
 		p.showRooms(w, r, http.StatusBadRequest, f)
 		return
@@ -140,24 +142,60 @@ type messageRow struct {
 	Via, Model string
 	Created    stamp
 	Body       template.HTML
+	// Post, for a board event, is its post, as "#ID on BOARD", and Link
+	// the post's address, empty when the post is gone.
+	Post, Link string
 }
 
-// messageRows returns the rows of messages, rendering their bodies.
-func (p *pages) messageRows(ctx context.Context, ms []post.Message) ([]messageRow, error) {
+// messageItem is a message as a room's page lists it, or the board events
+// that follow each other, folded.
+type messageItem struct {
+	Message *messageRow
+	Events  []messageRow
+}
+
+// ID is the id of the item's last message, which the page's script asks
+// for the messages after.
+func (i messageItem) ID() int64 {
+	if i.Message != nil {
+		return i.Message.ID
+	}
+	return i.Events[len(i.Events)-1].ID
+}
+
+// messageRows returns the items of messages, rendering their bodies and
+// folding the board events that follow each other.
+func (p *pages) messageRows(ctx context.Context, ms []post.Message) ([]messageItem, error) {
 	// Messages have no attachments, and show those of posts only.
 	find := p.findAttachment(ctx, "", nil)
-	rows := make([]messageRow, 0, len(ms))
+	items := make([]messageItem, 0, len(ms))
 	for _, m := range ms {
 		body, err := renderMessage(m, find)
 		if err != nil {
 			return nil, err
 		}
-		rows = append(rows, messageRow{
+		row := messageRow{
 			ID: m.ID, Who: parseWho(m.Author), Icon: icon(m.Harness), Via: m.Carrier, Model: m.Model,
 			Created: p.stamp(m.Created), Body: body,
-		})
+		}
+		if m.Kind != post.KindBoard || m.Post == nil {
+			items = append(items, messageItem{Message: &row})
+			continue
+		}
+		row.Post = fmt.Sprintf("#%d on %s", *m.Post, m.Board)
+		switch _, err := p.s.Store.Get(ctx, m.Board, *m.Post); {
+		case err == nil:
+			row.Link = fmt.Sprintf("/b/%s/t/%d#%d", m.Board, *m.Post, *m.Post)
+		case post.KindOf(err) != post.NotFound:
+			return nil, err
+		}
+		if n := len(items); n > 0 && items[n-1].Message == nil {
+			items[n-1].Events = append(items[n-1].Events, row)
+		} else {
+			items = append(items, messageItem{Events: []messageRow{row}})
+		}
 	}
-	return rows, nil
+	return items, nil
 }
 
 // memberRow is a room's member as its page shows it.
@@ -189,7 +227,7 @@ type failureRow struct {
 type roomView struct {
 	base
 	Room     roomRow
-	Messages []messageRow
+	Messages []messageItem
 	Members  []memberRow
 	// After is the id of the last message shown, or 0, which the script asks
 	// for the messages after.

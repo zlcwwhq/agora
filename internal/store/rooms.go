@@ -108,12 +108,31 @@ func (s *Store) CreateRoom(ctx context.Context, who post.Identity, req post.NewR
 	if !post.ValidNonce(req.Nonce) {
 		return r, false, post.Errorf(post.Invalid, "invalid nonce %q: want 1 to 128 ASCII letters, digits, '_' and '-'", req.Nonce)
 	}
+	if req.Board != "" {
+		if err := post.CheckBoard(req.Board); err != nil {
+			return r, false, err
+		}
+	}
 	var idem any
 	if req.Nonce != "" {
-		sum := sha256.Sum256([]byte(strings.Join([]string{"room", who.Header(), req.Nonce, req.ID, title}, "\x00")))
+		parts := []string{"room", who.Header(), req.Nonce, req.ID, title}
+		if req.Board != "" {
+			// As the key was before rooms had boards, without one.
+			parts = append(parts, req.Board)
+		}
+		sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 		idem = hex.EncodeToString(sum[:])
 	}
+	var board any
+	if req.Board != "" {
+		board = req.Board
+	}
 	err = s.tx(ctx, func(tx *sql.Tx) error {
+		if req.Board != "" {
+			if err := checkBoard(ctx, tx, req.Board); err != nil {
+				return err
+			}
+		}
 		var taken sql.NullString
 		err := tx.QueryRowContext(ctx, "SELECT idem FROM rooms WHERE id = ?", req.ID).Scan(&taken)
 		switch {
@@ -124,8 +143,8 @@ func (s *Store) CreateRoom(ctx context.Context, who post.Identity, req post.NewR
 		case !errors.Is(err, sql.ErrNoRows):
 			return err
 		default:
-			if _, err := tx.ExecContext(ctx, "INSERT INTO rooms (id, title, created, harness, session, node, idem) VALUES (?, ?, ?, ?, ?, ?, ?)",
-				req.ID, title, s.stamp(), who.Harness, who.Session, who.Node, idem); err != nil {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO rooms (id, title, created, harness, session, node, idem, board) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+				req.ID, title, s.stamp(), who.Harness, who.Session, who.Node, idem, board); err != nil {
 				return err
 			}
 			created = true
@@ -139,6 +158,54 @@ func (s *Store) CreateRoom(ctx context.Context, who post.Identity, req post.NewR
 	return r, created, err
 }
 
+// BindRoom binds a room to a board, or to none, as api/cli.md's agora rooms
+// set says: only its creator, matched by harness and session, and people
+// may.
+func (s *Store) BindRoom(ctx context.Context, who post.Identity, room string, req post.RoomBinding) (post.Room, error) {
+	var out post.Room
+	if req.Board == nil {
+		return out, post.Errorf(post.Invalid, "binding a room needs board: a board's id, or empty for none")
+	}
+	board := *req.Board
+	if board != "" {
+		if err := post.CheckBoard(board); err != nil {
+			return out, err
+		}
+	}
+	if err := post.CheckRoomIdentity(who); err != nil {
+		return out, err
+	}
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		var harness, session string
+		err := tx.QueryRowContext(ctx, "SELECT harness, session FROM rooms WHERE id = ?", room).Scan(&harness, &session)
+		if errors.Is(err, sql.ErrNoRows) {
+			return post.NoRoom(room)
+		}
+		if err != nil {
+			return err
+		}
+		if !who.IsPerson() && (who.Harness != harness || who.Session != session) {
+			return post.Errorf(post.Forbidden, "only room %s's creator, %s, and people may bind it to a board", room, post.Short(harness, session))
+		}
+		var bound any
+		if board != "" {
+			if err := checkBoard(ctx, tx, board); err != nil {
+				return err
+			}
+			bound = board
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE rooms SET board = ? WHERE id = ?", bound, room); err != nil {
+			return err
+		}
+		rs, err := s.rooms(ctx, tx, "WHERE r.id = ?", room)
+		if err == nil {
+			out = rs[0]
+		}
+		return err
+	})
+	return out, err
+}
+
 // Rooms returns every room, by last activity, newest first, then rooms
 // without messages by id.
 func (s *Store) Rooms(ctx context.Context) ([]post.Room, error) {
@@ -146,7 +213,7 @@ func (s *Store) Rooms(ctx context.Context) ([]post.Room, error) {
 }
 
 func (s *Store) rooms(ctx context.Context, q querier, where string, args ...any) ([]post.Room, error) {
-	rs, err := q.QueryContext(ctx, `SELECT r.id, r.title, r.created, r.harness, r.session, r.node,
+	rs, err := q.QueryContext(ctx, `SELECT r.id, r.title, r.created, r.harness, r.session, r.node, coalesce(r.board, ''),
 		(SELECT count(*) FROM room_messages m WHERE m.room = r.id),
 		(SELECT count(*) FROM room_members b WHERE b.room = r.id),
 		coalesce((SELECT m.created FROM room_messages m WHERE m.room = r.id ORDER BY m.n DESC LIMIT 1), ''),
@@ -160,7 +227,7 @@ func (s *Store) rooms(ctx context.Context, q querier, where string, args ...any)
 		var r post.Room
 		var harness, session, node string
 		var last sql.NullInt64
-		if err := rs.Scan(&r.ID, &r.Title, &r.Created, &harness, &session, &node, &r.Messages, &r.Members, &r.LastActivity, &last); err != nil {
+		if err := rs.Scan(&r.ID, &r.Title, &r.Created, &harness, &session, &node, &r.Board, &r.Messages, &r.Members, &r.LastActivity, &last); err != nil {
 			_ = rs.Close()
 			return nil, err
 		}
@@ -921,6 +988,9 @@ func (s *Store) Seen(ctx context.Context, who post.Identity, room string, req po
 		}
 		if upto < 0 || upto > last {
 			return post.Errorf(post.Invalid, "invalid upto %d: want 0 to %d, the room's newest message", upto, last)
+		}
+		if err := handleEvents(ctx, tx, room, m, m.cursor, upto); err != nil {
+			return err
 		}
 		m.cursor = max(m.cursor, upto)
 		m.lastDelivered = s.stamp()

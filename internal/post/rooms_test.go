@@ -1,6 +1,7 @@
 package post
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -227,5 +228,29 @@ func TestOneLine(t *testing.T) {
 		if got := OneLine(in); got != want {
 			t.Errorf("OneLine(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestEventBody(t *testing.T) {
+	got := EventBody([]MemberKey{{Harness: "claude-code", Name: "lead"}, {Harness: "codex", Name: "ops"}}, "research", 14, "codex/gpt-b", "reply to #12",
+		Opening("Two of the five citations in section 3 don't support the claim, and one is missing."))
+	want := "@claude-code/lead @codex/ops board research: #14 by codex/gpt-b, reply to #12 · “Two of the five citations in section 3 don't support the claim, …”\n" +
+		"agora show 14 --board research · if it needs an answer: agora reply 14 --board research"
+	if got != want {
+		t.Errorf("EventBody = %q\nwant %q", got, want)
+	}
+}
+
+func TestRoomBindingJSON(t *testing.T) {
+	var b RoomBinding
+	if err := json.Unmarshal([]byte(`{}`), &b); err != nil || b.Board != nil {
+		t.Errorf("{} = %+v, %v", b, err)
+	}
+	if err := json.Unmarshal([]byte(`{"board": ""}`), &b); err != nil || b.Board == nil || *b.Board != "" {
+		t.Errorf(`{"board": ""} = %+v, %v`, b, err)
+	}
+	data, err := json.Marshal(Room{ID: "dev"})
+	if err != nil || !strings.Contains(string(data), `"board":""`) {
+		t.Errorf("<room> = %s, %v", data, err)
 	}
 }

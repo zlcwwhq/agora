@@ -15,6 +15,9 @@ import (
 type RoomStore interface {
 	Rooms(ctx context.Context) ([]post.Room, error)
 	CreateRoom(ctx context.Context, who post.Identity, req post.NewRoom) (post.Room, bool, error)
+	// BindRoom binds a room to a board, or to none, as its creator or a
+	// person.
+	BindRoom(ctx context.Context, who post.Identity, room string, req post.RoomBinding) (post.Room, error)
 	// ResolveRoom returns the actor that who acts as in a room, renewing
 	// the last activity and the presence of the member that it carries.
 	ResolveRoom(ctx context.Context, room string, who post.Identity) (post.RoomActor, error)
@@ -43,6 +46,7 @@ func (s *server) routeRoomAPI(mux *http.ServeMux) {
 	const r = "/api/rooms/{room}"
 	mux.HandleFunc("GET /api/rooms", s.apiRooms)
 	mux.HandleFunc("POST /api/rooms", s.apiCreateRoom)
+	mux.HandleFunc("PATCH "+r, s.apiBindRoom)
 	mux.HandleFunc("GET "+r+"/messages", s.apiMessages)
 	mux.HandleFunc("POST "+r+"/messages", s.apiSay)
 	mux.HandleFunc("GET "+r+"/members", s.apiMembers)
@@ -55,6 +59,7 @@ func (s *server) routeRoomAPI(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+r+"/messages/{id}/receipts", s.apiReceipts)
 	for path, allow := range map[string]string{
 		"/api/rooms":                    "GET, HEAD, POST",
+		r:                               "PATCH",
 		r + "/messages":                 "GET, HEAD, POST",
 		r + "/members":                  "GET, HEAD",
 		r + "/member":                   "POST, DELETE",
@@ -158,6 +163,23 @@ func (s *server) apiCreateRoom(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	answerCreated(w, room, made)
+}
+
+func (s *server) apiBindRoom(w http.ResponseWriter, r *http.Request) {
+	room, who, ok := roomWriter(w, r)
+	if !ok {
+		return
+	}
+	var req post.RoomBinding
+	if !decode(w, r, &req) {
+		return
+	}
+	out, err := s.Store.BindRoom(r.Context(), who, room, req)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // logParams reads the parameters of a room's messages: after, a message's id

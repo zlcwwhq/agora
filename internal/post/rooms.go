@@ -1,6 +1,7 @@
 package post
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 )
@@ -216,8 +217,10 @@ type Room struct {
 	Title   string `json:"title"`
 	Creator string `json:"creator"`
 	Created string `json:"created"`
-	// Messages, Members, and Present count its messages, its members, and
-	// those present.
+	// Board is the board that it is bound to, empty if none.
+	Board string `json:"board"`
+	// Messages, Members, and Present count its messages, the server's
+	// included, its members, and those present.
 	Messages int `json:"messages"`
 	Members  int `json:"members"`
 	Present  int `json:"present"`
@@ -229,7 +232,27 @@ type Room struct {
 type NewRoom struct {
 	ID    string `json:"id"`
 	Title string `json:"title,omitempty"`
+	// Board, unless empty, is the board that the room is bound to.
+	Board string `json:"board,omitempty"`
 	Nonce string `json:"nonce,omitempty"`
+}
+
+// RoomBinding binds a room to Board, or to none when it is empty; Board is
+// required.
+type RoomBinding struct {
+	Board *string `json:"board"`
+}
+
+// EventBody is the body of a board event that mentions members, about post
+// id of board, by author, as it is displayed, and what happened to it,
+// what, and about, its opening, as api/cli.md's Board events says.
+func EventBody(mentions []MemberKey, board string, id int64, author, what, about string) string {
+	var at []string
+	for _, k := range mentions {
+		at = append(at, "@"+k.Full())
+	}
+	return fmt.Sprintf("%s board %s: #%d by %s, %s · %s\nagora show %d --board %s · if it needs an answer: agora reply %d --board %s",
+		strings.Join(at, " "), board, id, author, what, about, id, board, id, board)
 }
 
 // Message is a room's message, as api/cli.md's <message> shape.

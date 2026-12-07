@@ -148,7 +148,7 @@ func (s *Store) tell(ctx context.Context, tx *sql.Tx, room string, m memberRow, 
 		} else {
 			body += ": " + sentence(m.failedError) + " agora keeps trying; `agora room who " + room + "` shows the member."
 		}
-		if err := s.sayServer(ctx, tx, room, post.KindDelivery, body, mentions); err != nil {
+		if err := s.sayServer(ctx, tx, room, post.KindDelivery, body, mentions, nil); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, "INSERT INTO room_told (room, harness, name, author_harness, author_session, first) VALUES (?, ?, ?, ?, ?, ?)",
@@ -191,7 +191,7 @@ func (s *Store) endStreak(ctx context.Context, tx *sql.Tx, room string, m member
 			return err
 		}
 		body := fmt.Sprintf("%s %s takes deliveries again; what you said to it from #%d on has been delivered.", head, m.key(), t.first)
-		if err := s.sayServer(ctx, tx, room, post.KindDelivery, body, mentions); err != nil {
+		if err := s.sayServer(ctx, tx, room, post.KindDelivery, body, mentions, nil); err != nil {
 			return err
 		}
 	}
@@ -269,15 +269,20 @@ func sentence(err string) string {
 
 // sayServer says a message of the server's of the kind in a room, whose body
 // starts with what the caller wrote, mentioning exactly the members given,
-// as api/cli.md's The server's messages says. The caller wakes the requests
-// that wait for messages once its transaction is done.
-func (s *Store) sayServer(ctx context.Context, tx *sql.Tx, room, kind, body string, mentions []post.MemberKey) error {
+// as api/cli.md's The server's messages says; ev is what a board event is
+// about, and nil for a delivery notice. The caller wakes the requests that
+// wait for messages once its transaction is done.
+func (s *Store) sayServer(ctx context.Context, tx *sql.Tx, room, kind, body string, mentions []post.MemberKey, ev *eventRef) error {
 	var n int64
 	if err := tx.QueryRowContext(ctx, "UPDATE rooms SET last_n = last_n + 1 WHERE id = ? RETURNING last_n", room).Scan(&n); err != nil {
 		return err
 	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO room_messages (room, n, harness, session, node, carrier, model, created, body, kind)
-		VALUES (?, ?, ?, ?, '', '', '', ?, ?, ?)`, room, n, post.Agora, kind, s.stamp(), body+"\n", kind)
+	var board, postN, version, editN any
+	if ev != nil {
+		board, postN, version, editN = ev.board, ev.post, ev.version, ev.editN
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO room_messages (room, n, harness, session, node, carrier, model, created, body, kind, board, post, version, edit_n)
+		VALUES (?, ?, ?, ?, '', '', '', ?, ?, ?, ?, ?, ?, ?)`, room, n, post.Agora, kind, s.stamp(), body+"\n", kind, board, postN, version, editN)
 	if err != nil {
 		return err
 	}
