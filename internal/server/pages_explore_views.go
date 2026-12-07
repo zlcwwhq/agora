@@ -216,7 +216,7 @@ func newMapper(p *pages, v *mapView, m post.Map, x post.Exploration, types []str
 		g.types[t.ID] = typeView{t.ID, t.Name, t.Color, t.Shape}
 	}
 	for _, k := range x.Marks {
-		if m.At != nil && k.To != nil && *k.To > *m.At {
+		if m.At != nil && k.To != nil && *k.To > *m.At || post.KeyOfWork(k.Key) {
 			continue
 		}
 		k.Refs = post.RefsIn(k.Text, k.Post, g.has)

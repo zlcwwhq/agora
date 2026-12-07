@@ -63,7 +63,7 @@ func newPages(s *server) *pages {
 func parseTemplates() map[string]*template.Template {
 	layout := template.Must(template.New("").Funcs(funcs).ParseFS(files, "templates/layout.html"))
 	out := map[string]*template.Template{}
-	for _, name := range []string{"boards", "threads", "thread", "tags", "compose", "error", "history", "icons", "explore", "rooms", "room"} {
+	for _, name := range []string{"boards", "threads", "thread", "tags", "compose", "error", "history", "icons", "explore", "rooms", "room", "status"} {
 		t := template.Must(layout.Clone())
 		out[name] = template.Must(t.ParseFS(files, "templates/"+name+".html"))
 	}
@@ -96,6 +96,7 @@ func (p *pages) route(mux *http.ServeMux) {
 	mux.HandleFunc("/b/{board}", p.handle(handlers{http.MethodGet: p.toBoard}))
 	mux.HandleFunc("/b/{board}/{$}", p.handle(handlers{http.MethodGet: p.inBoard(p.threads)}))
 	mux.HandleFunc("/b/{board}/tags", p.handle(handlers{http.MethodGet: p.inBoard(p.tags)}))
+	mux.HandleFunc("/b/{board}/status", p.handle(handlers{http.MethodGet: p.inBoard(p.status)}))
 	mux.HandleFunc("/b/{board}/t/{id}", p.handle(thread))
 	mux.HandleFunc("/b/{board}/t/{id}/history", p.handle(handlers{http.MethodGet: p.inBoard(p.history)}))
 	mux.HandleFunc("/static/", p.handle(handlers{http.MethodGet: p.file}))
@@ -218,8 +219,8 @@ func (p *pages) toBoard(w http.ResponseWriter, r *http.Request) {
 
 // base is what every page's layout shows.
 type base struct {
-	// Nav is the current section: boards, threads, map, tags, icons, new,
-	// rooms, room, or empty.
+	// Nav is the current section: boards, threads, map, work, tags, icons,
+	// new, rooms, room, or empty.
 	Nav, Title string
 	// Board is the board that the page belongs to, or nil for pages of no
 	// board.

@@ -4,14 +4,19 @@ import (
 	"flag"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/zlcwwhq/agora/internal/post"
 )
 
-// markOpts are the flags of mark, marks, step, steps, types, and stages.
+// markOpts are the flags of mark, marks, step, steps, types, stages, and
+// status.
 type markOpts struct {
 	text, name, color, shape, role string
 	all, clear                     bool
+	// mine and assignee are status's.
+	mine     bool
+	assignee string
 }
 
 func textFlag(fs *flag.FlagSet, o *opts, usage string) {
@@ -24,7 +29,7 @@ func allFlag(fs *flag.FlagSet, o *opts, usage string) {
 
 var markCommand = command{
 	name: "mark", args: "ID MARK... [--title TITLE] [--text TEXT] [--undo]",
-	summary: "mark a post with KEY:VALUE, such as succeed:#13, cat:pit, or status:done, or take marks back",
+	summary: "mark a post with KEY:VALUE, such as succeed:#13, cat:pit, status:done, or assignee:codex/ops, or take marks back",
 	run:     runMark, positional: -1,
 	flags: func(fs *flag.FlagSet, o *opts) {
 		fs.StringVar(&o.title, "title", "", "the `title` of a single cat mark")
@@ -37,6 +42,20 @@ var marksCommand = command{
 	name: "marks", args: "[ID] [--all]", summary: "list the marks of the board's posts, or of one", run: runMarks, positional: -2,
 	flags: func(fs *flag.FlagSet, o *opts) {
 		allFlag(fs, o, "also those that were taken back or replaced")
+	},
+}
+
+var statusCommand = command{
+	name: "status", args: "[ID] [--mine | --assignee HARNESS/SESSION] [--all]",
+	summary: "show the work that assignee and due marks assign, with what each assignee did since", run: runStatus, positional: -2,
+	help: `A post's work is assigned with agora mark ID assignee:HARNESS/SESSION,
+any number of them, and due:TIME, an RFC 3339 time or +DURATION, such as
+due:+2h. It is finished once the post has status:done or status:dropped,
+or its thread is resolved, and overdue once its due's time has come.`,
+	flags: func(fs *flag.FlagSet, o *opts) {
+		fs.BoolVar(&o.mine, "mine", false, "only the posts with an assignee that names this reader")
+		fs.StringVar(&o.assignee, "assignee", "", "only the posts with the assignee `HARNESS/SESSION`")
+		allFlag(fs, o, "also the posts whose work is finished")
 	},
 }
 
@@ -378,4 +397,82 @@ func printDefs[T any](c *ctx, verb, noun string, err error, one T, list []T, lin
 		c.printRow(l.id, said(l.what+" · "+plural(l.marks, "mark", "marks"), "", l.text), l.given, l.ended)
 	}
 	return nil
+}
+
+func runStatus(c *ctx, args []string) error {
+	req := post.StatusRequest{Assignee: c.o.assignee, Mine: c.o.mine, All: c.o.all}
+	switch len(args) {
+	case 0:
+	case 1:
+		var err error
+		if req.Post, err = c.id(args[0]); err != nil {
+			return err
+		}
+	default:
+		return usagef("usage: agora status [ID] [--mine | --assignee HARNESS/SESSION] [--all]")
+	}
+	if c.o.set["assignee"] && req.Assignee == "" {
+		return usagef("--assignee needs an identity, HARNESS/SESSION")
+	}
+	if req.Mine && req.Assignee != "" {
+		return usagef("--mine and --assignee exclude each other")
+	}
+	req, err := req.Check()
+	if err != nil {
+		return usageError{err.Error()}
+	}
+	cl, err := c.client(req.Mine)
+	if err != nil {
+		return err
+	}
+	sts, err := cl.Status(c.ctx(), req)
+	if err != nil {
+		return err
+	}
+	if c.o.json {
+		return c.printJSON(sts)
+	}
+	if len(sts) == 0 {
+		c.printf("no work\n")
+	}
+	now := time.Now
+	if c.env.Now != nil {
+		now = c.env.Now
+	}
+	for _, st := range sts {
+		c.printStatus(st, now())
+	}
+	return nil
+}
+
+// printStatus prints a post's work, as agora status writes it.
+func (c *ctx) printStatus(st post.Status, now time.Time) {
+	heading := st.Title
+	if heading == "" {
+		heading = st.Opening
+	}
+	row := []string{heading, st.State}
+	if st.Due != nil {
+		row = append(row, "due "+post.Clock(*st.Due, now))
+	}
+	c.printf("%-7s %s\n", fmt.Sprintf("#%d", st.ID), strings.Join(row, " · "))
+	for _, a := range st.Assignees {
+		c.printf("        %s\n", a.Line(now))
+	}
+	if len(st.Reviews) > 0 {
+		var reviews []string
+		for _, r := range st.Reviews {
+			author, _, _ := strings.Cut(r.Author, "@")
+			s := fmt.Sprintf("#%d by %s on v%d", r.Post, author, r.On)
+			if r.On < st.Version {
+				s += fmt.Sprintf(", now v%d", st.Version)
+			}
+			reviews = append(reviews, s)
+		}
+		c.printf("        reviews: %s\n", strings.Join(reviews, "; "))
+	}
+	if st.Votes.Earlier > 0 {
+		c.printf("        votes: %d on an earlier version\n", st.Votes.Earlier)
+	}
+	c.printf("        %s\n", c.postURL(st.Thread, st.ID))
 }

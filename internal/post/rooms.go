@@ -247,12 +247,26 @@ type RoomBinding struct {
 // id of board, by author, as it is displayed, and what happened to it,
 // what, and about, its opening, as api/cli.md's Board events says.
 func EventBody(mentions []MemberKey, board string, id int64, author, what, about string) string {
+	return eventBody(mentions, board, id, author, what, about, "", fmt.Sprintf("agora show %d --board %s", id, board))
+}
+
+// OverdueBody is EventBody for overdue work, with the line of its
+// assignees, as AssigneesLine writes it, and agora status's command in
+// place of agora show's.
+func OverdueBody(mentions []MemberKey, board string, id int64, author, what, about, assignees string) string {
+	return eventBody(mentions, board, id, author, what, about, assignees+"\n", fmt.Sprintf("agora status %d --board %s", id, board))
+}
+
+// eventBody writes a board event's body, with lines between its first and
+// its last, each ending with a newline, and show, the command that shows
+// the post.
+func eventBody(mentions []MemberKey, board string, id int64, author, what, about, lines, show string) string {
 	var at []string
 	for _, k := range mentions {
 		at = append(at, "@"+k.Full())
 	}
-	return fmt.Sprintf("%s board %s: #%d by %s, %s · %s\nagora show %d --board %s · if it needs an answer: agora reply %d --board %s",
-		strings.Join(at, " "), board, id, author, what, about, id, board, id, board)
+	return fmt.Sprintf("%s board %s: #%d by %s, %s · %s\n%s%s · if it needs an answer: agora reply %d --board %s",
+		strings.Join(at, " "), board, id, author, what, about, lines, show, id, board)
 }
 
 // Message is a room's message, as api/cli.md's <message> shape.

@@ -55,18 +55,21 @@ func readerOf(ctx context.Context, q querier, board string, m memberRow) (post.A
 }
 
 // forReaderSQL is the condition that p is for the reader r, as rule 1 of
-// Board events says: not r's own, and replying to a post of r's, mentioning
-// r, or in a thread that r started; for the room's creator's member, also in
-// any thread that holds a post of r's.
+// Board events says: not r's own, and replying to a post of r's or to one
+// with an assignee mark that names r, mentioning r, or in a thread that r
+// started; for the room's creator's member, also in any thread that holds a
+// post of r's.
 func forReaderSQL(r post.Actor, creator bool) (string, []any) {
 	ownO, ownArgs := ownSQL(r, "o")
 	mentions, mentionArgs := mentionsMeSQL(r)
+	assigned, assignArgs := assignsSQL(r, "k")
 	or := []string{
 		"EXISTS (SELECT 1 FROM posts o WHERE o.pk = p.reply_to AND " + ownO + ")",
+		"EXISTS (SELECT 1 FROM marks k WHERE k.post = p.reply_to AND " + assigned + ")",
 		"EXISTS (SELECT 1 FROM posts o WHERE o.pk = coalesce(p.thread, p.pk) AND " + ownO + ")",
 		mentions,
 	}
-	args := append(append(append([]any{}, ownArgs...), ownArgs...), mentionArgs...)
+	args := append(append(append(append([]any{}, ownArgs...), assignArgs...), ownArgs...), mentionArgs...)
 	if creator {
 		or = append(or, "EXISTS (SELECT 1 FROM posts o WHERE (o.pk = coalesce(p.thread, p.pk) OR o.thread = coalesce(p.thread, p.pk)) AND "+ownO+")")
 		args = append(args, ownArgs...)
@@ -90,7 +93,7 @@ func newPostSQL(r post.Actor, creator bool) (string, []any) {
 // newVersionSQL is the condition that a new version of p concerns the
 // reader r, by rule 2: p is r's own, or for r by rule 1, or r replied to
 // it, votes on it, or gave a mark, not one that ended, whose value it is,
-// or has a post with such a mark.
+// or has a post with such a mark, or p has an assignee mark that names r.
 func newVersionSQL(r post.Actor, creator bool) (string, []any) {
 	ownP, ownPArgs := ownSQL(r, "p")
 	ownO, ownOArgs := ownSQL(r, "o")
@@ -105,6 +108,7 @@ func newVersionSQL(r post.Actor, creator bool) (string, []any) {
 	}
 	voted, votedArgs := byR("v")
 	gave, gaveArgs := byR("c")
+	assigned, assignArgs := assignsSQL(r, "k")
 	or := []string{
 		ownP,
 		"(" + forR + ")",
@@ -112,9 +116,10 @@ func newVersionSQL(r post.Actor, creator bool) (string, []any) {
 		"EXISTS (SELECT 1 FROM votes v WHERE v.post = p.pk AND " + voted + ")",
 		"EXISTS (SELECT 1 FROM marks k JOIN changes c ON c.id = k.given WHERE k.target = p.pk AND k.ended IS NULL AND (" + gave +
 			" OR EXISTS (SELECT 1 FROM posts o WHERE o.pk = k.post AND " + ownO + ")))",
+		"EXISTS (SELECT 1 FROM marks k WHERE k.post = p.pk AND " + assigned + ")",
 	}
 	var args []any
-	for _, a := range [][]any{ownPArgs, forArgs, ownOArgs, votedArgs, gaveArgs, ownOArgs} {
+	for _, a := range [][]any{ownPArgs, forArgs, ownOArgs, votedArgs, gaveArgs, ownOArgs, assignArgs} {
 		args = append(args, a...)
 	}
 	return "(" + strings.Join(or, " OR ") + ")", args
@@ -135,6 +140,29 @@ type boardEvent struct {
 // api/cli.md's Board events says. The caller wakes the requests that wait
 // for rooms' messages once its transaction is done.
 func (s *Store) sayBoardEvents(ctx context.Context, tx *sql.Tx, board string, n int64, ev boardEvent) error {
+	e := spoken{version: ev.version}
+	if ev.editor != nil {
+		e.what = fmt.Sprintf("version %d by %s, %s", ev.version, post.Short(ev.editor.Harness, ev.editor.Session), ev.changed)
+	}
+	return s.sayEvent(ctx, tx, board, n, e, func(room string, pk int64, m memberRow, creator bool) (bool, error) {
+		return s.eventFor(ctx, tx, board, room, pk, m, creator, ev)
+	})
+}
+
+// spoken is what a board event says of its post: its version, 0 for its
+// latest, and WHAT, which is worked out for a new post if it is empty, and,
+// for overdue work, the line of its assignees, which makes it one.
+type spoken struct {
+	version   int64
+	what      string
+	assignees string
+}
+
+// sayEvent says e, about post n of board, in each room bound to the board
+// that has members that isFor says it is for, given the post's key and
+// whether the member is the room's creator's member, mentioning each of
+// them.
+func (s *Store) sayEvent(ctx context.Context, tx *sql.Tx, board string, n int64, e spoken, isFor func(room string, pk int64, m memberRow, creator bool) (bool, error)) error {
 	type bound struct{ id, harness, session string }
 	rs, err := tx.QueryContext(ctx, "SELECT id, harness, session FROM rooms WHERE board = ? ORDER BY id", board)
 	if err != nil {
@@ -162,10 +190,9 @@ func (s *Store) sayBoardEvents(ctx context.Context, tx *sql.Tx, board string, n 
 	}
 	p := r.Post
 	author := post.Short(p.Harness, p.Session)
-	var what string
+	what := e.what
 	switch {
-	case ev.editor != nil:
-		what = fmt.Sprintf("version %d by %s, %s", ev.version, post.Short(ev.editor.Harness, ev.editor.Session), ev.changed)
+	case what != "":
 	case p.IsRoot():
 		what = "new thread"
 	case p.ReplyTo != nil:
@@ -177,7 +204,11 @@ func (s *Store) sayBoardEvents(ctx context.Context, tx *sql.Tx, board string, n 
 	if p.IsRoot() {
 		about = post.Opening(p.Title)
 	}
-	ref := &eventRef{board: board, post: n, version: ev.version, editN: editN}
+	version := e.version
+	if version == 0 {
+		version = int64(p.Versions)
+	}
+	ref := &eventRef{board: board, post: n, version: version, editN: editN}
 	for _, room := range rooms {
 		members, err := roomMembers(ctx, tx, room.id)
 		if err != nil {
@@ -185,7 +216,7 @@ func (s *Store) sayBoardEvents(ctx context.Context, tx *sql.Tx, board string, n 
 		}
 		var for_ []post.MemberKey
 		for _, m := range members {
-			ok, err := s.eventFor(ctx, tx, board, room.id, r.pk, m, m.harness == room.harness && m.session == room.session, ev)
+			ok, err := isFor(room.id, r.pk, m, m.harness == room.harness && m.session == room.session)
 			if err != nil {
 				return err
 			}
@@ -197,6 +228,9 @@ func (s *Store) sayBoardEvents(ctx context.Context, tx *sql.Tx, board string, n 
 			continue
 		}
 		body := post.EventBody(for_, board, n, author, what, about)
+		if e.assignees != "" {
+			body = post.OverdueBody(for_, board, n, author, what, about, e.assignees)
+		}
 		if err := s.sayServer(ctx, tx, room.id, post.KindBoard, body, for_, ref); err != nil {
 			return err
 		}

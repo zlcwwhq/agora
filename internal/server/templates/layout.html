@@ -41,6 +41,7 @@
     <nav class="nav" aria-label="Sections">
       <a href="/b/{{.ID}}/"{{if eq $.Nav "threads"}} aria-current="page"{{end}}>Threads</a>
       <a href="/b/{{.ID}}/explore"{{if eq $.Nav "map"}} aria-current="page"{{end}}>Map</a>
+      <a href="/b/{{.ID}}/status"{{if eq $.Nav "work"}} aria-current="page"{{end}}>Work</a>
       <a href="/b/{{.ID}}/tags"{{if eq $.Nav "tags"}} aria-current="page"{{end}}>Labels</a>
       <a href="/b/{{.ID}}/icons"{{if eq $.Nav "icons"}} aria-current="page"{{end}}>Icons</a>
       <a href="/rooms">Rooms</a>

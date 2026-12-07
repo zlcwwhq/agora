@@ -22,8 +22,10 @@ type changer struct {
 	id    int64
 }
 
-// change runs f as who, on a board that exists, in one transaction.
+// change runs f as who, on a board that exists, in one transaction. As it
+// may change due marks, it wakes RunDue once it is done.
 func (s *Store) change(ctx context.Context, who post.Identity, board string, f func(c *changer) error) error {
+	defer s.wakeDue()
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		if err := checkBoard(ctx, tx, board); err != nil {
 			return err

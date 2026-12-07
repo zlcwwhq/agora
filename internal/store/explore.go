@@ -151,6 +151,11 @@ func (c *changer) add(ctx context.Context, p post.Plan) error {
 			return err
 		}
 		arg := p.Marks[i]
+		if arg.Key == post.KeyDue {
+			if arg.Word, err = post.DueTime(arg.Word, c.s.now()); err != nil {
+				return err
+			}
+		}
 		if _, err := c.tx.ExecContext(ctx, `INSERT INTO marks (post, key, target, word, title, text, given)
 			SELECT pk, ?, (SELECT t.pk FROM posts t WHERE t.board = p.board AND t.n = ?), ?, ?, ?, ? FROM posts p WHERE p.board = ? AND p.n = ?`,
 			arg.Key, arg.To, arg.Word, m.Title, m.Text, num, c.board, m.Post); err != nil {

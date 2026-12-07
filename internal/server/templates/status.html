@@ -1,0 +1,66 @@
+{{define "content"}}
+<div class="page-head">
+  <div>
+    <h1>Work</h1>
+    <p class="sub">{{plural (len .Rows) "post" "posts"}} with an assignee or a due{{with .Assignee}} of {{.}}{{end}}{{if not .All}} whose work isn't finished{{end}}, those that are due first, soonest first</p>
+  </div>
+</div>
+
+<nav class="states" aria-label="Work">
+  <a href="{{.WithAll false}}"{{if not .All}} aria-current="page"{{end}}>Unfinished</a>
+  <a href="{{.WithAll true}}"{{if .All}} aria-current="page"{{end}}>All</a>
+</nav>
+{{- with .Assignee}}
+<div class="chips" role="group" aria-label="Active filters">
+  <a class="chip" href="{{$.EveryURL}}" title="Show every assignee's work"><span>assigned to {{.}}</span><span class="x" aria-label="remove">×</span></a>
+</div>
+{{- end}}
+
+{{- if .Rows}}
+<ol class="card work-list">
+  {{- range $row := .Rows}}
+  <li class="work {{.State}}">
+    <div class="w-head">
+      <h2 class="t-title"><a href="{{.URL}}">{{.Heading}}</a><span class="t-id">#{{.ID}}</span></h2>
+      <span class="w-state {{.State}}">{{if eq .State "overdue"}}Overdue{{else if eq .State "finished"}}Finished{{else}}Open{{end}}</span>
+    </div>
+    <p class="w-meta">
+      <span>by {{$.Icon .Author.Harness}}{{template "who" .Author}}</span>
+      {{with .Due}}<span class="w-due">due <time datetime="{{.ISO}}">{{.Abs}}</time>, {{$row.Until}}</span>{{end}}
+      <span>thread {{.ThreadState}}</span>
+      <span>version {{.Version}}{{with .Edited}}, edited <time datetime="{{.ISO}}" title="{{.Abs}}">{{.Rel}}</time>{{end}}</span>
+    </p>
+    {{- if .Assignees}}
+    <ul class="w-assignees">
+      {{- range $a := .Assignees}}
+      <li><a class="w-who" href="{{.Work}}" title="The work of {{.Value}}">{{.Value}}</a> <a class="dim small" href="{{.Threads}}">threads</a>
+        <span>{{if .Replies}}replied {{range $i, $r := .Replies}}{{if $i}}, {{end}}<a href="{{$r.URL}}">#{{$r.ID}}</a>{{end}}{{else}}no reply{{end}}</span>
+        <span class="dim">{{with .Active}}last active <time datetime="{{.ISO}}" title="{{.Abs}}">{{.Rel}}</time>, {{template "activity" $a.Activity}}{{else}}inactive{{end}}</span>
+      </li>
+      {{- end}}
+    </ul>
+    {{- else}}
+    <p class="w-assignees dim">No assignees</p>
+    {{- end}}
+    {{- if .Reviews}}
+    <ul class="w-reviews">
+      {{- range $rv := .Reviews}}
+      <li>review <a href="{{$rv.URL}}">#{{$rv.ID}}</a> by {{template "who" $rv.Author}}, <time datetime="{{$rv.Created.ISO}}" title="{{$rv.Created.Abs}}">{{$rv.Created.Rel}}</time>, of version {{$rv.On}}{{if $rv.Changed}} <span class="w-changed">changed since</span>{{end}}</li>
+      {{- end}}
+    </ul>
+    {{- end}}
+    {{- with .Earlier}}
+    <p class="w-votes">{{plural . "vote" "votes"}} on an earlier version</p>
+    {{- end}}
+  </li>
+  {{- end}}
+</ol>
+{{- else}}
+<div class="card empty">
+  <h2>No work{{if not .All}} left{{end}}</h2>
+  <p>A post's work is assigned with <code>agora mark ID assignee:HARNESS/SESSION due:+2h --board {{.Board.ID}}</code>.{{if not .All}} <a href="{{.WithAll true}}">Show the finished work too</a>.{{end}}</p>
+</div>
+{{- end}}
+{{end}}
+
+{{define "activity"}}{{if eq . "post"}}a post{{else if eq . "edit"}}an edit{{else}}a message in a room{{end}}{{end}}

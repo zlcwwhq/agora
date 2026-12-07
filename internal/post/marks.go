@@ -22,12 +22,14 @@ const (
 	KeyStage       = "stage"
 	KeyStatus      = "status"
 	KeySkip        = "skip"
+	KeyAssignee    = "assignee"
+	KeyDue         = "due"
 )
 
 // MarkKeys are the keys, in the order in which api/cli.md lists them.
 var MarkKeys = []string{
 	KeySucceed, KeyPart, KeyInforms, KeySupports, KeyReviews, KeyRevisits, KeyContradicts, KeySupersedes,
-	KeyCat, KeyStage, KeyStatus, KeySkip,
+	KeyCat, KeyStage, KeyStatus, KeySkip, KeyAssignee, KeyDue,
 }
 
 // Statuses are the values of KeyStatus.
@@ -186,7 +188,7 @@ func (m MarkArg) String() string {
 // KeyTakesPost reports whether the values of key are posts.
 func KeyTakesPost(key string) bool {
 	switch key {
-	case KeyCat, KeyStage, KeyStatus, KeySkip:
+	case KeyCat, KeyStage, KeyStatus, KeySkip, KeyAssignee, KeyDue:
 		return false
 	}
 	return slices.Contains(MarkKeys, key)
@@ -197,7 +199,7 @@ func KeyTakesEarlier(key string) bool { return key == KeySucceed || key == KeyPa
 
 // KeySingle reports whether a post has at most one mark of key.
 func KeySingle(key string) bool {
-	return key == KeyPart || key == KeyStage || key == KeyStatus || key == KeySkip
+	return key == KeyPart || key == KeyStage || key == KeyStatus || key == KeyDue || key == KeySkip
 }
 
 // ValidDefID reports whether s is a type's or a stage's id.
@@ -243,6 +245,17 @@ func ParseMark(s string, bare bool) (MarkArg, error) {
 			return m, Errorf(Invalid, "invalid mark %q: a status is %s", s, orList(Statuses))
 		}
 		m.Word = value
+	case key == KeyAssignee:
+		id, err := ParseAssignee(value)
+		if err != nil {
+			return m, Errorf(Invalid, "invalid mark %q: %v", s, err)
+		}
+		m.Word = id
+	case key == KeyDue:
+		if err := CheckDue(value); err != nil {
+			return m, Errorf(Invalid, "invalid mark %q: %v", s, err)
+		}
+		m.Word = value
 	default:
 		noun := "type"
 		if key == KeyStage {
@@ -264,6 +277,10 @@ func valueOf(key string) string {
 		return "TYPE"
 	case key == KeyStage:
 		return "STAGE"
+	case key == KeyAssignee:
+		return "HARNESS/SESSION"
+	case key == KeyDue:
+		return "TIME"
 	}
 	return "(" + strings.Join(Statuses, " | ") + ")"
 }

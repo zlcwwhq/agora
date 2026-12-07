@@ -11,7 +11,11 @@ import (
 
 // Mark gives a post the marks of req, or takes them back, all of them or, if
 // one can't be, none. Anyone may mark any post, and marking isn't an edit.
+// A new assignee mark says an assignment in the rooms bound to the board.
 func (s *Store) Mark(ctx context.Context, who post.Identity, board string, id int64, req post.MarkRequest) (post.Marked, error) {
+	// Waits for rooms' messages, which assignments may be, wake once it is
+	// done, whatever it did.
+	defer s.roomWaits.notify()
 	out := post.Marked{ID: id}
 	args, title, text, err := req.Args()
 	if err != nil {
@@ -23,18 +27,43 @@ func (s *Store) Mark(ctx context.Context, who post.Identity, board string, id in
 			return err
 		}
 		out.Thread = thread
+		if args, err = c.resolve(args); err != nil {
+			return err
+		}
+		var assigned []string
 		if req.Undo {
 			err = c.takeBack(ctx, pk, id, args, title)
 		} else {
-			err = c.mark(ctx, pk, id, args, title, text)
+			assigned, err = c.mark(ctx, pk, id, args, title, text)
 		}
 		if err != nil {
 			return err
+		}
+		for _, assignee := range assigned {
+			if err := s.sayAssignment(ctx, c.tx, board, id, assignee, c.a); err != nil {
+				return err
+			}
 		}
 		out.Marks, err = marks(ctx, c.tx, board, "x.post = ?", false, pk)
 		return err
 	})
 	return out, err
+}
+
+// resolve returns args with the times of due marks as the board keeps them,
+// a duration counting from now.
+func (c *changer) resolve(args []post.MarkArg) ([]post.MarkArg, error) {
+	out := slices.Clone(args)
+	for i, m := range out {
+		if m.Key != post.KeyDue || !m.HasValue {
+			continue
+		}
+		var err error
+		if out[i].Word, err = post.DueTime(m.Word, c.s.now()); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // markRow is a row of marks that a post has.
@@ -74,21 +103,26 @@ func current(ctx context.Context, q querier, pk int64, key string) ([]markRow, e
 }
 
 // mark gives the post id, whose key is pk, marks, with a title and a
-// sentence, nil for none.
-func (c *changer) mark(ctx context.Context, pk, id int64, args []post.MarkArg, title, text *string) error {
+// sentence, nil for none, and returns the values of the assignee marks
+// that it didn't have.
+func (c *changer) mark(ctx context.Context, pk, id int64, args []post.MarkArg, title, text *string) (assigned []string, err error) {
 	for _, m := range args {
 		if err := m.CheckOn(id); err != nil {
-			return err
+			return nil, err
 		}
 		target, err := c.value(ctx, m)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		if err := c.give(ctx, pk, target, markRow{MarkArg: m, title: orEmpty(title), text: orEmpty(text)}, text != nil); err != nil {
-			return err
+		added, err := c.give(ctx, pk, target, markRow{MarkArg: m, title: orEmpty(title), text: orEmpty(text)}, text != nil)
+		if err != nil {
+			return nil, err
+		}
+		if added && m.Key == post.KeyAssignee {
+			assigned = append(assigned, m.Word)
 		}
 	}
-	return nil
+	return assigned, nil
 }
 
 func orEmpty(s *string) string {
@@ -100,30 +134,33 @@ func orEmpty(s *string) string {
 
 // give gives the post whose key is pk the mark m, whose value is the post
 // whose key is target, if it is a post. Without said, m keeps the sentence
-// of the same mark that the post has.
-func (c *changer) give(ctx context.Context, pk int64, target sql.NullInt64, m markRow, said bool) error {
+// of the same mark that the post has. added is false when the post had the
+// same mark already, whether or not its sentence changed.
+func (c *changer) give(ctx context.Context, pk int64, target sql.NullInt64, m markRow, said bool) (added bool, err error) {
 	has, err := current(ctx, c.tx, pk, m.Key)
 	if err != nil {
-		return err
+		return false, err
 	}
+	added = true
 	for _, h := range has {
 		same := h.MarkArg == m.MarkArg && h.title == m.title
 		if same && (!said || h.text == m.text) {
-			return nil
+			return false, nil
 		}
 		if same || post.KeySingle(m.Key) {
+			added = added && !same
 			if err := c.end(ctx, "marks", "id", h.id); err != nil {
-				return err
+				return false, err
 			}
 		}
 	}
 	num, err := c.num(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	_, err = c.tx.ExecContext(ctx, "INSERT INTO marks (post, key, target, word, title, text, given) VALUES (?, ?, ?, ?, ?, ?, ?)",
 		pk, m.Key, target, m.Word, m.title, m.text, num)
-	return err
+	return added, err
 }
 
 // value returns the key of the post that is m's value, if it is a post, and

@@ -107,12 +107,25 @@ func runServe(c *ctx, _ []string) error {
 		ctx, stop = signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 	}
+	logf := func(format string, args ...any) { fmt.Fprintf(c.env.Stderr, format+"\n", args...) }
+	// The events of overdue work are said at their times while the server
+	// runs, and stop before the database closes.
+	due, stopDue := context.WithCancel(ctx)
+	dueDone := make(chan struct{})
+	go func() {
+		defer close(dueDone)
+		st.RunDue(due, logf)
+	}()
+	defer func() {
+		stopDue()
+		<-dueDone
+	}()
 	err = server.Run(ctx, ln, server.Options{
 		Store:     st,
 		Person:    person,
 		Version:   c.env.Version,
 		Now:       c.env.Now,
-		Logf:      func(format string, args ...any) { fmt.Fprintf(c.env.Stderr, format+"\n", args...) },
+		Logf:      logf,
 		PublicURL: public,
 	})
 	if errors.Is(err, context.Canceled) {

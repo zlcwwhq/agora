@@ -38,6 +38,8 @@ type Store struct {
 	// presenceNow, if set, gives the time that presence counts by, else
 	// the time now.
 	presenceNow func() time.Time
+	// due wakes RunDue when marks may have changed.
+	due chan struct{}
 }
 
 // Open opens the database at path, creating it and its schema if it doesn't
@@ -55,7 +57,7 @@ func Open(path string, now func() time.Time) (*Store, error) {
 	db.SetMaxOpenConns(1)
 	db.SetConnMaxIdleTime(0)
 	db.SetConnMaxLifetime(0)
-	s := &Store{db: db, now: now, dir: filepath.Dir(path)}
+	s := &Store{db: db, now: now, dir: filepath.Dir(path), due: make(chan struct{}, 1)}
 	if err := s.ensureSchema(context.Background()); err != nil {
 		_ = db.Close()
 		if busy(err) {

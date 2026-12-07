@@ -94,3 +94,20 @@ func (c *Client) RemoveStage(ctx context.Context, id string) (post.Stage, error)
 	var out post.Stage
 	return out, c.do(ctx, http.MethodDelete, c.boardPath("/stages/"+url.PathEscape(id)), nil, nil, &out)
 }
+
+// Status returns the work of the board's posts that req asks for, as agora
+// status.
+func (c *Client) Status(ctx context.Context, req post.StatusRequest) ([]post.Status, error) {
+	q := allQuery(req.All)
+	if req.Post != 0 {
+		q.Set("post", strconv.FormatInt(req.Post, 10))
+	}
+	if req.Assignee != "" {
+		q.Set("assignee", req.Assignee)
+	}
+	if req.Mine {
+		q.Set("mine", "true")
+	}
+	var out []post.Status
+	return out, c.do(ctx, http.MethodGet, c.boardPath("/status"), q, nil, &out)
+}

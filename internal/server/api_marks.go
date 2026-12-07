@@ -24,6 +24,9 @@ type MarkStore interface {
 	Stages(ctx context.Context, board string, all bool) ([]post.Stage, error)
 	SetStage(ctx context.Context, who post.Identity, board, id string, c post.StageChange) (post.Stage, bool, error)
 	RemoveStage(ctx context.Context, who post.Identity, board, id string) (post.Stage, error)
+	// Status returns the work that req asks for, as agora status; who,
+	// which may be zero, is the reader whose work req.Mine asks for.
+	Status(ctx context.Context, who post.Identity, board string, req post.StatusRequest) ([]post.Status, error)
 }
 
 func (s *server) routeMarkAPI(mux *http.ServeMux, b string) {
@@ -37,6 +40,7 @@ func (s *server) routeMarkAPI(mux *http.ServeMux, b string) {
 	mux.HandleFunc("GET "+b+"/steps", listAll(s, st.Steps))
 	mux.HandleFunc("GET "+b+"/types", listAll(s, st.Types))
 	mux.HandleFunc("GET "+b+"/stages", listAll(s, st.Stages))
+	mux.HandleFunc("GET "+b+"/status", s.apiStatus)
 	mux.HandleFunc("PATCH "+b+"/types/{def}", define(s, "type", st.SetType))
 	mux.HandleFunc("DELETE "+b+"/types/{def}", undefine(s, "type", st.RemoveType))
 	mux.HandleFunc("PATCH "+b+"/stages/{def}", define(s, "stage", st.SetStage))
@@ -48,6 +52,7 @@ func (s *server) routeMarkAPI(mux *http.ServeMux, b string) {
 		b + "/steps":            "GET, HEAD",
 		b + "/types":            "GET, HEAD",
 		b + "/stages":           "GET, HEAD",
+		b + "/status":           "GET, HEAD",
 		b + "/types/{def}":      "PATCH, DELETE",
 		b + "/stages/{def}":     "PATCH, DELETE",
 	} {
@@ -236,4 +241,55 @@ func (s *server) apiClearStep(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, st)
+}
+
+// statusParams reads the parameters of GET /api/boards/BOARD/status.
+func statusParams(q url.Values) (post.StatusRequest, error) {
+	var req post.StatusRequest
+	var err error
+	if v := q.Get("post"); v != "" {
+		if req.Post, err = post.ParseID(v); err != nil {
+			return req, err
+		}
+	}
+	if req.All, err = allParam(q); err != nil {
+		return req, err
+	}
+	switch v := q.Get("mine"); v {
+	case "", "false":
+	case "true":
+		req.Mine = true
+	default:
+		return req, post.Errorf(post.Invalid, "invalid mine %q: want true or false", v)
+	}
+	req.Assignee = q.Get("assignee")
+	if req.Assignee == "" && q.Has("assignee") {
+		return req, post.Errorf(post.Invalid, "invalid assignee \"\": want HARNESS/SESSION")
+	}
+	return req.Check()
+}
+
+func (s *server) apiStatus(w http.ResponseWriter, r *http.Request) {
+	board, ok := pathBoard(w, r)
+	if !ok {
+		return
+	}
+	req, err := statusParams(r.URL.Query())
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	// Only mine needs the request's identity.
+	var who post.Identity
+	if req.Mine {
+		if who, ok = writer(w, r); !ok {
+			return
+		}
+	}
+	out, err := s.Store.Status(r.Context(), who, board, req)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
 }

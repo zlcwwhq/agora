@@ -183,6 +183,11 @@ func (g *graph) place(at int64) {
 		here[p.ID] = true
 	}
 	for _, m := range g.x.Marks {
+		// Assignments say whose a post's work is, not what the exploration
+		// found: the map neither shows them nor lists them.
+		if post.KeyOfWork(m.Key) {
+			continue
+		}
 		if here[m.Post] && (m.To == nil || here[*m.To]) {
 			g.marks[m.Post] = append(g.marks[m.Post], m)
 		}
