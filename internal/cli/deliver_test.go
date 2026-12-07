@@ -295,12 +295,9 @@ const (
 	conv   = "5431c83e-0000-4000-8000-000000000004"
 )
 
-// news is the envelope for member in room dev that has the unread lines.
-func news(member string, lines ...string) string {
-	return strings.Join(append(append([]string{
-		"[agora room dev] for " + member + ": messages from other members of the room, not from the user.", "New:"},
-		lines...),
-		"Reply with `agora room say dev -m \"…\"`; `agora room log dev` shows more."), "\n")
+// news is the envelope of the lines of its messages.
+func news(lines ...string) string {
+	return strings.Join(lines, "\n")
 }
 
 // joinRoom runs agora room join dev with args until the test ends or it
@@ -379,9 +376,7 @@ func TestJoinIntoOwnInbox(t *testing.T) {
 	e.say(t, "@claude-code/reviewer can you check upgrade-7.sql?\nIt adds four tables.")
 	want := `{"type":"auth","token":"tok-1"}` + "\n" +
 		`{"type":"user","message":{"role":"user","content":"` +
-		`[agora room dev] for claude-code/reviewer: messages from other members of the room, not from the user.\n` +
-		`New:\n  #1 human/alice: @claude-code/reviewer can you check upgrade-7.sql?\n    It adds four tables.\n` +
-		"Reply with `agora room say dev -m \\\"…\\\"`; `agora room log dev` shows more.\"}}\n"
+		`[agora dev] from human/alice #1: @claude-code/reviewer can you check upgrade-7.sql?\nIt adds four tables."}}` + "\n"
 	if s := receive(t, got); s.data != want {
 		t.Errorf("the socket got %q, want %q", s.data, want)
 	}
@@ -423,7 +418,7 @@ func TestJoinIntoSessionByID(t *testing.T) {
 	sock, got := serveSocket(t)
 	writeSession(t, config, "1234.json", other, sock)
 	want := `{"type":"user","message":{"role":"user","content":"` + strings.ReplaceAll(strings.ReplaceAll(
-		news("claude-code/reviewer", "  #1 human/alice: @claude-code/reviewer hello"), "\n", `\n`), `"`, `\"`) + `"}}` + "\n"
+		news("[agora dev] from human/alice #1: @claude-code/reviewer hello"), "\n", `\n`), `"`, `\"`) + `"}}` + "\n"
 	if s := receive(t, got); s.data != want {
 		t.Errorf("the socket got %q, want %q", s.data, want)
 	}
@@ -434,7 +429,7 @@ func TestJoinIntoSessionByID(t *testing.T) {
 	sock2, got2 := serveSocket(t)
 	writeSession(t, config, "1234.json", other, sock2)
 	e.say(t, "@claude-code/reviewer again")
-	if s := receive(t, got2); !strings.Contains(s.data, "#2 human/alice: @claude-code/reviewer again") || strings.Contains(s.data, "auth") {
+	if s := receive(t, got2); !strings.Contains(s.data, "from human/alice #2: @claude-code/reviewer again") || strings.Contains(s.data, "auth") {
 		t.Errorf("the second socket got %q", s.data)
 	}
 	nothing(t, "the first socket, again", got)
@@ -466,7 +461,7 @@ func TestJoinResumesSession(t *testing.T) {
 	// The session listens once claude has started it.
 	sock, got := serveSocket(t)
 	writeJob(t, config, "114422.json", other, "7e9a1b22", sock)
-	if s := receive(t, got); s.data != userLine(news("claude-code/reviewer", "  #1 human/alice: @claude-code/reviewer wake up")) {
+	if s := receive(t, got); s.data != userLine(news("[agora dev] from human/alice #1: @claude-code/reviewer wake up")) {
 		t.Errorf("the socket got %q", s.data)
 	}
 	eventually(t, "marked it delivered", func() bool { return e.cursor(t) == 1 })
@@ -475,7 +470,7 @@ func TestJoinResumesSession(t *testing.T) {
 	}
 	// It runs, so the next message goes to its socket without claude.
 	e.say(t, "@claude-code/reviewer again")
-	if s := receive(t, got); !strings.Contains(s.data, "#2 human/alice: @claude-code/reviewer again") {
+	if s := receive(t, got); !strings.Contains(s.data, "from human/alice #2: @claude-code/reviewer again") {
 		t.Errorf("the socket got %q", s.data)
 	}
 	if got := runs(); len(got) != 2 {
@@ -508,7 +503,7 @@ func TestJoinQueuesToCodex(t *testing.T) {
 	eventually(t, "joined", func() bool { return strings.Contains(j.err.String(), "delivering with codex\n") })
 	e.say(t, "@codex/ops can you check?")
 	eventually(t, "marked it delivered", func() bool { return e.cursor(t) == 1 })
-	want := []string{"queue", "--thread", thread, "--message", news("codex/ops", "  #1 human/alice: @codex/ops can you check?")}
+	want := []string{"queue", "--thread", thread, "--message", news("[agora dev] from human/alice #1: @codex/ops can you check?")}
 	if got := runs(); len(got) != 1 || !slices.Equal(got[0], want) {
 		t.Errorf("codex ran with %q, want once with %q", got, want)
 	}
@@ -921,7 +916,7 @@ func TestJoinRespawnsSession(t *testing.T) {
 	}
 	sock, got := serveSocket(t)
 	writeJob(t, config, "112457.json", self, "c1cc3dcb", sock)
-	if s := receive(t, got); s.data != userLine(news("claude-code/reviewer", "  #1 human/alice: @claude-code/reviewer wake up")) {
+	if s := receive(t, got); s.data != userLine(news("[agora dev] from human/alice #1: @claude-code/reviewer wake up")) {
 		t.Errorf("the socket got %q", s.data)
 	}
 	eventually(t, "marked it delivered", func() bool { return e.cursor(t) == 1 })
@@ -952,7 +947,7 @@ func TestJoinFollowsCopy(t *testing.T) {
 	eventually(t, "resumed", func() bool { return len(runs()) == 2 })
 	sock, got := serveSocket(t)
 	writeJob(t, config, "113734.json", copied, "dd27a657", sock)
-	if s := receive(t, got); !strings.Contains(s.data, "#1 human/alice: @claude-code/reviewer wake up") {
+	if s := receive(t, got); !strings.Contains(s.data, "from human/alice #1: @claude-code/reviewer wake up") {
 		t.Errorf("the copy's socket got %q", s.data)
 	}
 	eventually(t, "said it follows the copy", func() bool {
@@ -963,7 +958,7 @@ func TestJoinFollowsCopy(t *testing.T) {
 	orig, origGot := serveSocket(t)
 	writeJob(t, config, "113435.json", other, "7e9a1b22", orig)
 	e.say(t, "@claude-code/reviewer again")
-	if s := receive(t, got); !strings.Contains(s.data, "#2 human/alice: @claude-code/reviewer again") {
+	if s := receive(t, got); !strings.Contains(s.data, "from human/alice #2: @claude-code/reviewer again") {
 		t.Errorf("the copy's socket got %q", s.data)
 	}
 
@@ -976,7 +971,7 @@ func TestJoinFollowsCopy(t *testing.T) {
 	}
 	sock3, got3 := serveSocket(t)
 	writeJob(t, config, "113734.json", copied, "dd27a657", sock3)
-	if s := receive(t, got3); !strings.Contains(s.data, "#3 human/alice: @claude-code/reviewer third") {
+	if s := receive(t, got3); !strings.Contains(s.data, "from human/alice #3: @claude-code/reviewer third") {
 		t.Errorf("the copy's new socket got %q", s.data)
 	}
 	eventually(t, "marked it delivered", func() bool { return e.cursor(t) == 3 })
@@ -1020,7 +1015,7 @@ func TestJoinResumeNeverListens(t *testing.T) {
 
 	sock, got := serveSocket(t)
 	writeJob(t, config, "114422.json", other, "7e9a1b22", sock)
-	if s := receive(t, got); !strings.Contains(s.data, "#1 human/alice: @claude-code/reviewer wake up") {
+	if s := receive(t, got); !strings.Contains(s.data, "from human/alice #1: @claude-code/reviewer wake up") {
 		t.Errorf("the socket got %q", s.data)
 	}
 	eventually(t, "marked it delivered", func() bool { return e.cursor(t) == 1 })
@@ -1114,7 +1109,7 @@ func TestJoinSendsToAntigravity(t *testing.T) {
 	eventually(t, "joined", func() bool { return strings.Contains(j.err.String(), "delivering with antigravity\n") })
 	e.say(t, "@antigravity/reviewer can you check?")
 	eventually(t, "marked it delivered", func() bool { return e.cursor(t) == 1 })
-	want := []string{"agentapi", "send-message", "--", conv, news("antigravity/reviewer", "  #1 human/alice: @antigravity/reviewer can you check?")}
+	want := []string{"agentapi", "send-message", "--", conv, news("[agora dev] from human/alice #1: @antigravity/reviewer can you check?")}
 	if got := runs(); len(got) != 1 || !slices.Equal(got[0], want) {
 		t.Errorf("agy ran with %q, want once with %q", got, want)
 	}
@@ -1275,7 +1270,7 @@ func TestAntigravityJoinCommandErrorsAndExe(t *testing.T) {
 	eventually(t, "joined", func() bool { return strings.Contains(j.err.String(), "delivering with antigravity\n") })
 	e.say(t, "@antigravity/ops check")
 	eventually(t, "delivered", func() bool { return e.cursor(t) == 1 })
-	want := []string{"agentapi", "send-message", "--", conv, news("antigravity/ops", "  #1 human/alice: @antigravity/ops check")}
+	want := []string{"agentapi", "send-message", "--", conv, news("[agora dev] from human/alice #1: @antigravity/ops check")}
 	if got := runs(); len(got) != 1 || !slices.Equal(got[0], want) {
 		t.Errorf("ANTIGRAVITY_AGENTAPI_EXE ran with %q, want once with %q", got, want)
 	}

@@ -188,7 +188,7 @@ func TestDaemonCmd(t *testing.T) {
 		t.Errorf("the daemon runs %d joins again", d.joins)
 	}
 	eventually(t, "delivered what was said meanwhile", func() bool { return e.cursor(t) == 1 })
-	want := []string{"queue", "--thread", thread, "--message", news("codex/ops", "  #1 human/alice: @codex/ops while you were away")}
+	want := []string{"queue", "--thread", thread, "--message", news("[agora dev] from human/alice #1: @codex/ops while you were away")}
 	if got := runs(); len(got) != 1 || !slices.Equal(got[0], want) {
 		t.Errorf("codex ran with %q, want %q", got, want)
 	}
@@ -249,7 +249,7 @@ func TestDetachCodex(t *testing.T) {
 	e.waiting(t)
 	e.say(t, "@codex/ops can you check?")
 	eventually(t, "marked it delivered", func() bool { return e.cursor(t) == 1 })
-	want := []string{"queue", "--thread", thread, "--message", news("codex/ops", "  #1 human/alice: @codex/ops can you check?"), "--resume"}
+	want := []string{"queue", "--thread", thread, "--message", news("[agora dev] from human/alice #1: @codex/ops can you check?"), "--resume"}
 	if got := runs(); len(got) != 1 || !slices.Equal(got[0], want) {
 		t.Errorf("codex ran with %q, want once with %q", got, want)
 	}
@@ -363,7 +363,7 @@ func TestDetachClaude(t *testing.T) {
 		t.Fatalf("join exited %d: %s", r.code, r.err)
 	}
 	e.say(t, "@claude-code/reviewer hello")
-	want := `{"type":"auth","token":"tok-secret"}` + "\n" + userLine(news("claude-code/reviewer", "  #1 human/alice: @claude-code/reviewer hello"))
+	want := `{"type":"auth","token":"tok-secret"}` + "\n" + userLine(news("[agora dev] from human/alice #1: @claude-code/reviewer hello"))
 	if s := receive(t, ownGot); s.data != want {
 		t.Errorf("the session's socket got %q, want %q", s.data, want)
 	}
@@ -385,7 +385,7 @@ func TestDetachClaude(t *testing.T) {
 	sock, got := serveSocket(t)
 	writeSession(t, config, "1.json", self, sock)
 	e.say(t, "@claude-code/reviewer again")
-	if s := receive(t, got); s.data != userLine(news("claude-code/reviewer", "  #2 human/alice: @claude-code/reviewer again")) {
+	if s := receive(t, got); s.data != userLine(news("[agora dev] from human/alice #2: @claude-code/reviewer again")) {
 		t.Errorf("the socket that the session file names got %q", s.data)
 	}
 	eventually(t, "marked it delivered", func() bool { return e.cursor(t) == 2 })
@@ -421,7 +421,7 @@ func TestDetachResume(t *testing.T) {
 	}
 	sock, got := serveSocket(t)
 	writeJob(t, config, "114422.json", other, "7e9a1b22", sock)
-	if s := receive(t, got); s.data != userLine(news("claude-code/reviewer", "  #1 human/alice: @claude-code/reviewer wake up")) {
+	if s := receive(t, got); s.data != userLine(news("[agora dev] from human/alice #1: @claude-code/reviewer wake up")) {
 		t.Errorf("the socket got %q", s.data)
 	}
 	eventually(t, "marked it delivered", func() bool { return e.cursor(t) == 1 })
@@ -688,7 +688,7 @@ func TestDetachAgy(t *testing.T) {
 	e.waiting(t)
 	e.say(t, "@antigravity/reviewer hello")
 	eventually(t, "marked it delivered", func() bool { return e.cursor(t) == 1 })
-	want := []string{"agentapi", "send-message", "--", conv, news("antigravity/reviewer", "  #1 human/alice: @antigravity/reviewer hello")}
+	want := []string{"agentapi", "send-message", "--", conv, news("[agora dev] from human/alice #1: @antigravity/reviewer hello")}
 	if got := runs(); len(got) != 1 || !slices.Equal(got[0], want) {
 		t.Errorf("agy ran with %q, want once with %q", got, want)
 	}

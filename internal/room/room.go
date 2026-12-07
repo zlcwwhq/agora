@@ -14,58 +14,30 @@ import (
 )
 
 // Envelope returns the text that delivers u, as api/cli.md's The envelope
-// fixes it: a first line that says whom it is for and that its messages
-// aren't the user's, the context under Earlier: and the unread messages
-// under New:, and a last line that says how to reply. Lines are separated by
-// \n, and the last has none.
+// fixes it: its unread messages alone, each after [agora ROOM] from AUTHOR
+// #ID:, without its context or any line about the room or how to reply.
+// Lines are separated by \n, and the last has none.
 func Envelope(u post.RoomUnread) string {
-	from := "messages from other members of the room, not from the user."
-	if slices.ContainsFunc(u.Messages, post.Message.Server) || slices.ContainsFunc(u.Earlier, post.Message.Server) {
-		from = "messages from other members of the room and from agora, not from the user."
-	}
-	lines := []string{fmt.Sprintf("[agora room %s] for %s: %s", u.Room, u.Member, from)}
-	if len(u.Earlier) > 0 {
-		lines = append(lines, "Earlier:")
-		lines = append(lines, messageLines(u.Earlier)...)
-	}
-	lines = append(lines, "New:")
-	lines = append(lines, messageLines(u.Messages)...)
-	if ServerOnly(u) {
-		// Agents acknowledge what reads as a request to answer.
-		lines = append(lines, fmt.Sprintf("These are agora's own messages: they need no answer in the room; `agora room log %s` shows more.", u.Room))
-	} else {
-		lines = append(lines, fmt.Sprintf("Reply with `agora room say %s -m \"…\"`; `agora room log %s` shows more.", u.Room, u.Room))
+	var lines []string
+	for _, m := range u.Messages {
+		body := strings.Split(strings.TrimSuffix(m.Body, "\n"), "\n")
+		lines = append(lines, fmt.Sprintf("[agora %s] from %s #%d: %s", u.Room, post.Short(m.Harness, m.Session), m.ID, body[0]))
+		lines = append(lines, body[1:]...)
 	}
 	return strings.Join(lines, "\n")
 }
 
 // ServerOnly reports whether u has messages and they are all the server's,
-// which join holds for a while, and whose envelope says that they need no
-// answer.
+// which join holds for a while.
 func ServerOnly(u post.RoomUnread) bool {
 	return len(u.Messages) > 0 && !slices.ContainsFunc(u.Messages, func(m post.Message) bool { return !m.Server() })
 }
 
-// Probe returns the envelope that agora room join delivers once it joined
-// room as member, displayed, as api/cli.md's The envelope fixes it.
+// Probe returns the line that agora room join delivers once it joined room
+// as member, displayed, as api/cli.md's The envelope fixes it: the only
+// delivery that says how to reply.
 func Probe(roomID, member string) string {
-	return fmt.Sprintf("[agora room %s] for %s: you joined the room as %s; its messages will arrive like this, from other members of the room, not from the user.\n"+
-		"This needs no answer. `agora room who %s` lists the members, and `agora room log %s` shows the messages.", roomID, member, member, roomID, roomID)
-}
-
-// messageLines returns the lines of messages: for each, two spaces, # and its
-// id, its author without a node, and the first line of its body, then each
-// further line of the body indented by four spaces.
-func messageLines(ms []post.Message) []string {
-	var out []string
-	for _, m := range ms {
-		body := strings.Split(strings.TrimSuffix(m.Body, "\n"), "\n")
-		out = append(out, fmt.Sprintf("  #%d %s: %s", m.ID, post.Short(m.Harness, m.Session), body[0]))
-		for _, line := range body[1:] {
-			out = append(out, "    "+line)
-		}
-	}
-	return out
+	return fmt.Sprintf("[agora %s] you joined as %s; reply in the room with: agora room say %s -m \"…\"", roomID, member, roomID)
 }
 
 // Merge groups the answers that a join got for one delivery, in the order in

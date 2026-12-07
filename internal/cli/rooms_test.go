@@ -227,8 +227,7 @@ func TestJoinLoop(t *testing.T) {
 	say("@codex/ops can you check?")
 	say("@all and this, said within the window")
 	first := <-d.texts
-	if !strings.Contains(first, "[agora room dev] for codex/ops:") || !strings.Contains(first, "Earlier:\n  #1 human/alice: chatter") ||
-		!strings.Contains(first, "  #2 human/alice: @codex/ops can you check?\n  #3 human/alice: @all") {
+	if first != "[agora dev] from human/alice #2: @codex/ops can you check?\n[agora dev] from human/alice #3: @all and this, said within the window" {
 		t.Errorf("first delivery = %q", first)
 	}
 	// The harness refused it: nothing marked it seen, and the loop pauses.
@@ -242,7 +241,7 @@ func TestJoinLoop(t *testing.T) {
 	say("@codex meanwhile")
 	resume <- struct{}{}
 	second := <-d.texts
-	if !strings.Contains(second, "  #2 human/alice: @codex/ops can you check?\n  #3 human/alice: @all and this, said within the window\n  #4 human/alice: @codex meanwhile") {
+	if !strings.Contains(second, "[agora dev] from human/alice #2: @codex/ops can you check?\n[agora dev] from human/alice #3: @all and this, said within the window\n[agora dev] from human/alice #4: @codex meanwhile") {
 		t.Errorf("second delivery = %q", second)
 	}
 	eventually(t, "marked the delivery seen", func() bool { return cursor() == 4 })
@@ -253,8 +252,8 @@ func TestJoinLoop(t *testing.T) {
 	// What isn't for it isn't delivered; what is, is, once.
 	say("not for it")
 	say("@codex/ops again")
-	// #1 was context once already.
-	if third := <-d.texts; !strings.Contains(third, "Earlier:\n  #5 human/alice: not for it\nNew:\n  #6 human/alice: @codex/ops again\nReply") {
+	// The envelope shows no context.
+	if third := <-d.texts; third != "[agora dev] from human/alice #6: @codex/ops again" {
 		t.Errorf("third delivery = %q", third)
 	}
 	eventually(t, "marked the third delivery seen", func() bool { return cursor() == 6 })
@@ -408,8 +407,7 @@ func TestRoomJoinCommand(t *testing.T) {
 	eventually(t, "joined", func() bool { return strings.Contains(j.err.String(), "joined room dev") })
 	e.ok(t, "room", "say", "dev", "-m", "@all standup", "--as", "human/alice")
 	eventually(t, "delivered", func() bool { return strings.Contains(j.err.String(), "delivered") })
-	want := "[agora room dev] for codex/ops: messages from other members of the room, not from the user.\nNew:\n  #3 human/alice: @all standup\n" +
-		"Reply with `agora room say dev -m \"…\"`; `agora room log dev` shows more.\n"
+	want := "[agora dev] from human/alice #3: @all standup\n"
 	if j.out.String() != want {
 		t.Errorf("standard output = %q, want %q", j.out.String(), want)
 	}

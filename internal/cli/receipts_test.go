@@ -213,8 +213,8 @@ func TestJoinHoldsServerMessages(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := <-d.texts
-	if time.Since(start) < 400*time.Millisecond || !strings.Contains(first, "  #2 agora/delivery: @claude-code/lead message #1 hasn't been delivered to codex/ops") ||
-		!strings.HasSuffix(first, "These are agora's own messages: they need no answer in the room; `agora room log dev` shows more.") {
+	if time.Since(start) < 400*time.Millisecond || !strings.HasPrefix(first, "[agora dev] from agora/delivery #2: @claude-code/lead message #1 hasn't been delivered to codex/ops") ||
+		strings.Contains(first, "no answer") {
 		t.Errorf("after %s, first delivery = %q", time.Since(start), first)
 	}
 	// A notice and a message that follows it go in one envelope.
@@ -226,9 +226,8 @@ func TestJoinHoldsServerMessages(t *testing.T) {
 		t.Fatal(err)
 	}
 	second := <-d.texts
-	if !strings.Contains(second, "  #3 agora/delivery: @claude-code/lead codex/ops takes deliveries again") || !strings.Contains(second, "  #4 human/alice: @claude-code/lead see?") ||
-		!strings.HasPrefix(second, "[agora room dev] for claude-code/lead: messages from other members of the room and from agora, not from the user.") ||
-		!strings.HasSuffix(second, "Reply with `agora room say dev -m \"…\"`; `agora room log dev` shows more.") {
+	if !strings.HasPrefix(second, "[agora dev] from agora/delivery #3: @claude-code/lead codex/ops takes deliveries again") ||
+		!strings.HasSuffix(second, "\n[agora dev] from human/alice #4: @claude-code/lead see?") {
 		t.Errorf("second delivery = %q", second)
 	}
 }

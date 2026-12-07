@@ -12,7 +12,7 @@ func msg(id int64, harness, session, body string) post.Message {
 		Author: post.Author(harness, session, "laptop"), Body: body}
 }
 
-// The envelope of api/cli.md's example, exactly.
+// The envelope of api/cli.md's example, exactly: the context isn't in it.
 func TestEnvelope(t *testing.T) {
 	u := post.RoomUnread{
 		Room: "dev", Member: "claude-code/reviewer", Cursor: 38, Upto: 42,
@@ -22,14 +22,9 @@ func TestEnvelope(t *testing.T) {
 			msg(42, "codex", "ops", "@claude-code/reviewer can you check upgrade-7.sql?\nIt adds four tables.\n"),
 		},
 	}
-	want := "[agora room dev] for claude-code/reviewer: messages from other members of the room, not from the user.\n" +
-		"Earlier:\n" +
-		"  #39 codex/ops: the upgrade runs in one transaction\n" +
-		"New:\n" +
-		"  #41 human/alice: @all standup in 5\n" +
-		"  #42 codex/ops: @claude-code/reviewer can you check upgrade-7.sql?\n" +
-		"    It adds four tables.\n" +
-		"Reply with `agora room say dev -m \"…\"`; `agora room log dev` shows more."
+	want := "[agora dev] from human/alice #41: @all standup in 5\n" +
+		"[agora dev] from codex/ops #42: @claude-code/reviewer can you check upgrade-7.sql?\n" +
+		"It adds four tables."
 	if got := Envelope(u); got != want {
 		t.Errorf("Envelope =\n%s\nwant\n%s", got, want)
 	}
@@ -40,20 +35,17 @@ func TestEnvelopeWithoutContext(t *testing.T) {
 		Room: "ops-2", Member: "codex/019a2b3c", Upto: 7,
 		Messages: []post.Message{
 			// Authors are displayed without a node, sessions shortened;
-			// empty lines are indented too, and only the final newline
-			// adds no line.
+			// further lines, empty ones too, are as they are, and only the
+			// final newline adds no line.
 			msg(7, "claude-code", "95d3e5c1-1111", "first\n\nthird\n\n"),
 			msg(8, "human", "bob", "no newline"),
 		},
 	}
-	want := "[agora room ops-2] for codex/019a2b3c: messages from other members of the room, not from the user.\n" +
-		"New:\n" +
-		"  #7 claude-code/95d3e5c1: first\n" +
-		"    \n" +
-		"    third\n" +
-		"    \n" +
-		"  #8 human/bob: no newline\n" +
-		"Reply with `agora room say ops-2 -m \"…\"`; `agora room log ops-2` shows more."
+	want := "[agora ops-2] from claude-code/95d3e5c1 #7: first\n" +
+		"\n" +
+		"third\n" +
+		"\n" +
+		"[agora ops-2] from human/bob #8: no newline"
 	if got := Envelope(u); got != want {
 		t.Errorf("Envelope =\n%q\nwant\n%q", got, want)
 	}
