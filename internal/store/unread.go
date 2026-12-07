@@ -80,8 +80,9 @@ func forMeSQL(a post.Actor) (string, []any) {
 	if len(prefixes) > 0 {
 		var alts []string
 		for _, session := range prefixes {
-			alts = append(alts, "substr(?, 1, length(m.session)) = m.session")
-			matchArgs = append(matchArgs, session)
+			alt, altArgs := startedSQL("m.session", session)
+			alts = append(alts, alt)
+			matchArgs = append(matchArgs, altArgs...)
 		}
 		match = append(match, "(("+strings.Join(alts, " OR ")+") AND "+notNameSQL+")")
 	}

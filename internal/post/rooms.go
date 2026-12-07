@@ -86,18 +86,22 @@ func ParseMember(s string) (MemberKey, error) {
 
 // FindMember returns the member of a room, of its members, that k names, as
 // api/cli.md's agora room leave --member says: k itself, if the room has it,
-// else the one member of k's harness whose name starts with k's, as
-// agora room who shortens sessions. It returns k when none does, for the
-// server to refuse, and fails when several do.
+// else the one member of k's harness whose name k's is the start of, as
+// agora room who shortens sessions, or, when several do, the one of them
+// that agora room who shows as k. It returns k when none does, for the
+// server to refuse, and fails when several do and none or several of them
+// are shown as k.
 func FindMember(room string, members []Member, k MemberKey) (MemberKey, error) {
 	var starts []MemberKey
+	var names []string
 	for _, m := range members {
 		mk := MemberKey{Harness: m.Harness, Name: m.Name}
 		switch {
 		case mk == k:
 			return k, nil
-		case m.Harness == k.Harness && strings.HasPrefix(m.Name, k.Name):
+		case m.Harness == k.Harness && StartsSession(k.Name, m.Name):
 			starts = append(starts, mk)
+			names = append(names, m.Name)
 		}
 	}
 	switch len(starts) {
@@ -106,7 +110,10 @@ func FindMember(room string, members []Member, k MemberKey) (MemberKey, error) {
 	case 1:
 		return starts[0], nil
 	}
-	names := make([]string, len(starts))
+	if name, ok := OneSession(k.Name, names); ok {
+		return MemberKey{Harness: k.Harness, Name: name}, nil
+	}
+	names = make([]string, len(starts))
 	for i, m := range starts {
 		names[i] = m.Full()
 	}
@@ -120,7 +127,7 @@ func (m Message) Said() MemberKey { return MemberKey{Harness: m.Harness, Name: m
 // member k, the room's members being members, as api/cli.md's Mentions in
 // rooms says: @HARNESS every member of the harness, @HARNESS/PREFIX the
 // member HARNESS/PREFIX if the room has it, else every member of the
-// harness whose name starts with PREFIX, and @all every member. A message
+// harness whose name PREFIX is the start of, and @all every member. A message
 // never reaches its author.
 func Reaches(author MemberKey, mentions []Mention, k MemberKey, members []MemberKey) bool {
 	if author == k {
@@ -139,7 +146,7 @@ func Reaches(author MemberKey, mentions []Mention, k MemberKey, members []Member
 			if k.Name == m.Session {
 				return true
 			}
-		case strings.HasPrefix(k.Name, m.Session):
+		case StartsSession(m.Session, k.Name):
 			return true
 		}
 	}

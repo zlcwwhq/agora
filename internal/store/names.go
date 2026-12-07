@@ -205,7 +205,9 @@ func (s *Store) declare(ctx context.Context, q querier, board, harness, name str
 }
 
 // adoptable returns the one session of a harness that wrote or read on a
-// board and starts with prefix, given as SESSION or HARNESS/SESSION.
+// board and that prefix, given as SESSION or HARNESS/SESSION, is the start
+// of, as post.StartsSession says, or, of several, the one that is prefix in
+// full, else the one that post.ShortSession displays as prefix.
 func adoptable(ctx context.Context, q querier, board, harness, prefix string) (string, error) {
 	if h, rest, ok := strings.Cut(prefix, "/"); ok {
 		if h != harness {
@@ -222,7 +224,7 @@ func adoptable(ctx context.Context, q querier, board, harness, prefix string) (s
 	}
 	var found []string
 	for _, session := range sessions {
-		if strings.HasPrefix(session, prefix) {
+		if post.StartsSession(prefix, session) {
 			found = append(found, session)
 		}
 	}
@@ -231,6 +233,9 @@ func adoptable(ctx context.Context, q querier, board, harness, prefix string) (s
 		return "", post.Errorf(post.Invalid, "no session of %s that wrote or read on board %s starts with %q", harness, board, prefix)
 	case 1:
 		return found[0], nil
+	}
+	if session, ok := post.OneSession(prefix, found); ok {
+		return session, nil
 	}
 	return "", post.Errorf(post.Invalid, "%d sessions of %s on board %s start with %q: give more of the one to adopt", len(found), harness, board, prefix)
 }
@@ -327,16 +332,22 @@ func mergeSeen(ctx context.Context, q querier, board, harness, name string, befo
 		return err
 	}
 	// The posts for the session: those of threads that hold a post of its,
-	// and those that mention it by its id or a prefix of it, but not a name.
+	// and those that mention it by its id or the start of it, but not a name.
 	forSession := map[int64]bool{}
-	for _, query := range []string{
-		`SELECT p.pk FROM posts p WHERE p.board = ? AND EXISTS (SELECT 1 FROM posts o
+	started, startedArgs := startedSQL("m.session", session)
+	for _, query := range []struct {
+		sql  string
+		args []any
+	}{
+		{`SELECT p.pk FROM posts p WHERE p.board = ? AND EXISTS (SELECT 1 FROM posts o
 			WHERE (o.pk = coalesce(p.thread, p.pk) OR o.thread = coalesce(p.thread, p.pk)) AND o.harness = ? AND o.session = ?)`,
-		`SELECT p.pk FROM posts p WHERE p.board = ? AND EXISTS (SELECT 1 FROM mentions m WHERE m.post = p.pk
-			AND m.harness = ? AND m.session <> '' AND substr(?, 1, length(m.session)) = m.session
+			[]any{board, harness, session}},
+		{`SELECT p.pk FROM posts p WHERE p.board = ? AND EXISTS (SELECT 1 FROM mentions m WHERE m.post = p.pk
+			AND m.harness = ? AND m.session <> '' AND ` + started + `
 			AND NOT EXISTS (SELECT 1 FROM names n WHERE n.board = p.board AND n.harness = m.harness AND n.name = m.session))`,
+			append([]any{board, harness}, startedArgs...)},
 	} {
-		pks, err := column[int64](ctx, q, query, board, harness, session)
+		pks, err := column[int64](ctx, q, query.sql, query.args...)
 		if err != nil {
 			return err
 		}

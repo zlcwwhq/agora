@@ -775,14 +775,16 @@ func filter(f post.Filter, alias, threadExpr string) (string, []any, error) {
 		if prefix != "" {
 			// As mentions match readers: a name matches its own posts and
 			// its adopted sessions', a prefix the posts of sessions that
-			// start with it, or, for an adopted one, its name's.
+			// it is the start of, or, for an adopted one, its name's.
 			a := alias
 			owner := "(CASE WHEN EXISTS (SELECT 1 FROM names an WHERE an.board = " + a + ".board AND an.harness = " + a + ".harness AND an.name = " + a + ".session) THEN " +
 				a + ".session ELSE (SELECT ad.name FROM adoptions ad WHERE ad.board = " + a + ".board AND ad.harness = " + a + ".harness AND ad.session = " + a + ".session) END)"
+			own, ownArgs := startsSQL(a+".session", prefix)
+			adopted, adoptedArgs := startsSQL("fa.session", prefix)
 			where.WriteString(" AND CASE WHEN EXISTS (SELECT 1 FROM names fn WHERE fn.board = " + a + ".board AND fn.harness = " + a + ".harness AND fn.name = ?) THEN " +
-				owner + " IS ? ELSE (CASE WHEN " + owner + " IS NULL THEN substr(" + a + ".session, 1, ?) = ? ELSE EXISTS (SELECT 1 FROM adoptions fa WHERE fa.board = " +
-				a + ".board AND fa.harness = " + a + ".harness AND fa.name = " + owner + " AND substr(fa.session, 1, ?) = ?) END) END")
-			args = append(args, prefix, prefix, len(prefix), prefix, len(prefix), prefix)
+				owner + " IS ? ELSE (CASE WHEN " + owner + " IS NULL THEN " + own + " ELSE EXISTS (SELECT 1 FROM adoptions fa WHERE fa.board = " +
+				a + ".board AND fa.harness = " + a + ".harness AND fa.name = " + owner + " AND " + adopted + ") END) END")
+			args = append(append(append(args, prefix, prefix), ownArgs...), adoptedArgs...)
 		}
 	}
 	return where.String(), args, nil

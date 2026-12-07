@@ -19,9 +19,9 @@ func (m Mention) String() string {
 
 // Names reports whether m mentions the reader harness/session: @HARNESS
 // mentions every session of the harness, and @HARNESS/PREFIX every session
-// that starts with PREFIX.
+// whose start, as StartsSession says, PREFIX is.
 func (m Mention) Names(harness, session string) bool {
-	return m.Harness == harness && strings.HasPrefix(session, m.Session)
+	return m.Harness == harness && StartsSession(m.Session, session)
 }
 
 // Mentions returns the mentions in body, in order of first appearance,

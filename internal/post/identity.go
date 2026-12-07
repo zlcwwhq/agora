@@ -3,6 +3,7 @@ package post
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -84,8 +85,7 @@ func (id Identity) IsPerson() bool { return id.Harness == Person }
 func (id Identity) IsZero() bool { return id == Identity{} }
 
 // Author formats an author for display: harness/session@node, with the
-// whole session when it matches the pattern of names, as names and people's
-// names do, and else its first 8 characters.
+// session shortened as ShortSession does.
 func Author(harness, session, node string) string {
 	if harness == "" {
 		return ""
@@ -95,10 +95,70 @@ func Author(harness, session, node string) string {
 
 // Short formats harness/session as Author does, without the node.
 func Short(harness, session string) string {
-	if len(session) > 8 && !namePattern.MatchString(session) {
-		session = session[:8]
+	return harness + "/" + ShortSession(session)
+}
+
+// ShortSession shortens a session for display, as api/cli.md's Identity
+// says: a session ID.NAME, as a subagent's, keeps .NAME whole after its ID,
+// shortened; else a session is whole when it is a name, as names and
+// people's names are, and else its first 8 characters.
+func ShortSession(session string) string {
+	if id, name, ok := Subagent(session); ok {
+		return shorten(id) + "." + name
 	}
-	return harness + "/" + session
+	return shorten(session)
+}
+
+func shorten(s string) string {
+	if len(s) > 8 && !namePattern.MatchString(s) {
+		return s[:8]
+	}
+	return s
+}
+
+// Subagent splits a session ID.NAME at its last dot, as a subagent's
+// --as HARNESS/SESSION.NAME gives it, when NAME is a name and ID isn't
+// empty; ok is false for any other session.
+func Subagent(session string) (id, name string, ok bool) {
+	i := strings.LastIndexByte(session, '.')
+	if i < 1 || !namePattern.MatchString(session[i+1:]) {
+		return "", "", false
+	}
+	return session[:i], session[i+1:], true
+}
+
+// StartsSession reports whether prefix is the start of session, as
+// api/cli.md's Identity says: session starts with it, or prefix is ID.NAME
+// and session SID.NAME, as Subagent splits them, with SID starting with ID.
+// A session as ShortSession shows it is the start of the session.
+func StartsSession(prefix, session string) bool {
+	if strings.HasPrefix(session, prefix) {
+		return true
+	}
+	pid, name, ok := Subagent(prefix)
+	if !ok {
+		return false
+	}
+	sid, sname, ok := Subagent(session)
+	return ok && sname == name && strings.HasPrefix(sid, pid)
+}
+
+// OneSession picks, of sessions that prefix is the start of, the one that
+// prefix names where a command needs exactly one, as api/cli.md's Identity
+// says: the session that is prefix, else the one session that ShortSession
+// displays as prefix. ok is false if there is no such session or several.
+func OneSession(prefix string, sessions []string) (session string, ok bool) {
+	if slices.Contains(sessions, prefix) {
+		return prefix, true
+	}
+	n := 0
+	for _, s := range sessions {
+		if ShortSession(s) == prefix {
+			session = s
+			n++
+		}
+	}
+	return session, n == 1
 }
 
 // Wrote reports whether the identity is p's author, whatever machine either
