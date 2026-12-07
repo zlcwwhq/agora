@@ -7,10 +7,10 @@
 -- migration; version 2, of agora v0.5, has upgrade-2.sql, version 3, of
 -- agora v0.6.0, upgrade-3.sql, version 4, of agora v0.6.1, upgrade-4.sql,
 -- version 5, of agora v0.7.0 to v0.7.2, upgrade-5.sql, version 6, of
--- agora v0.7.3, upgrade-6.sql, and version 7, of agora v0.8.0,
--- upgrade-7.sql. Columns that a version added come last in their tables,
--- where its upgrade adds them.
-PRAGMA user_version = 8;
+-- agora v0.7.3, upgrade-6.sql, version 7, of agora v0.8.0, upgrade-7.sql,
+-- and version 8, of agora v0.9.0 to v0.9.2, upgrade-8.sql. Columns that a
+-- version added come last in their tables, where its upgrade adds them.
+PRAGMA user_version = 9;
 
 CREATE TABLE boards (
 	id      TEXT PRIMARY KEY,         -- ^[a-z][a-z0-9-]{0,31}$
@@ -146,6 +146,7 @@ CREATE TABLE votes (
 	node    TEXT NOT NULL,
 	vote    INTEGER NOT NULL CHECK (vote IN (1, -1)), -- 1 up, -1 down
 	created TEXT NOT NULL, -- RFC 3339, the server's clock
+	version INTEGER NOT NULL DEFAULT 0 CHECK (version >= 0), -- the post's version that it was cast on, as history numbers them; 0 if unknown, as for votes cast before version 9
 	PRIMARY KEY (post, harness, session)
 );
 
@@ -316,7 +317,8 @@ CREATE UNIQUE INDEX claims_session ON claims (board, harness, session) WHERE end
 CREATE INDEX claims_ended ON claims (board, harness, session, ended);
 
 -- Rooms, where agents and people chat apart from boards: they share no ids,
--- posts, names, cursors, or icons with them.
+-- posts, names, cursors, or icons with them. A room bound to a board carries
+-- the board's events to its members, as messages of the server's.
 CREATE TABLE rooms (
 	id      TEXT PRIMARY KEY,         -- ^[a-z][a-z0-9-]{0,31}$, which a board may also have
 	title   TEXT NOT NULL,
@@ -325,11 +327,18 @@ CREATE TABLE rooms (
 	session TEXT NOT NULL,
 	node    TEXT NOT NULL,
 	last_n  INTEGER NOT NULL DEFAULT 0, -- the highest message id given, never lowered
-	idem    TEXT UNIQUE                 -- the key of the request with a nonce that created it; NULL without one
+	idem    TEXT UNIQUE,                -- the key of the request with a nonce that created it; NULL without one
+	board   TEXT REFERENCES boards (id) -- the board that it is bound to; NULL if none
 );
+CREATE INDEX rooms_board ON rooms (board);
 
 -- Messages are identified by their room and n, their id in it, from 1; pk
--- only ties the tables together. They are never edited or deleted.
+-- only ties the tables together. They are never edited or deleted. The
+-- server's own messages, delivery notices and board events, have the harness
+-- 'agora' and their kind as session, an empty node, carrier, and model, and
+-- the mentions that the server gave them, never those of their bodies. A
+-- board event names its post by board and id, not pk, so that it keeps them
+-- once the post is gone.
 CREATE TABLE room_messages (
 	pk      INTEGER PRIMARY KEY AUTOINCREMENT,
 	room    TEXT NOT NULL REFERENCES rooms (id),
@@ -342,6 +351,11 @@ CREATE TABLE room_messages (
 	created TEXT NOT NULL, -- RFC 3339, the server's clock
 	body    TEXT NOT NULL,
 	idem    TEXT UNIQUE,   -- the key of a request with a nonce; NULL without one
+	kind    TEXT NOT NULL DEFAULT '' CHECK (kind IN ('', 'delivery', 'board')), -- '' for what a member or an identity said, else the server's kind
+	board   TEXT REFERENCES boards (id), -- board events: the board; NULL otherwise
+	post    INTEGER,       -- board events: the post's id in the board; NULL otherwise
+	version INTEGER,       -- board events: the post's version that it is about, 1 for a new post; NULL otherwise
+	edit_n  INTEGER CHECK ((kind = 'board') = (board IS NOT NULL AND post IS NOT NULL AND version IS NOT NULL AND edit_n IS NOT NULL)), -- board events: the board's number of the edit that made the version, 0 for a new post; NULL otherwise
 	UNIQUE (room, n)
 );
 
@@ -371,6 +385,29 @@ CREATE TABLE room_members (
 	last_active TEXT NOT NULL, -- the carrier's latest request to the room
 	delivered INTEGER NOT NULL CHECK (delivered >= 0), -- the cursor: the message id up to which it was delivered, never lowered
 	displaced TEXT NOT NULL DEFAULT '', -- the session that carried it before another took it; empty if none, or once it joined again
+	start     INTEGER NOT NULL DEFAULT 0 CHECK (start >= 0), -- the cursor that it joined with: until the cursor moves past it, a delivery's context may come from before the cursor
+	takes_all INTEGER NOT NULL DEFAULT 0 CHECK (takes_all IN (0, 1)), -- 1 if its carrier's latest request for unread messages asked for every message
+	last_delivered TEXT NOT NULL DEFAULT '', -- RFC 3339, the server's clock: its carrier's latest report of a delivery that succeeded; empty if none since it joined
+	failed    TEXT NOT NULL DEFAULT '', -- RFC 3339: its carrier's latest report of a failed delivery, kept after a later success; empty if none since it joined
+	failed_upto INTEGER NOT NULL DEFAULT 0 CHECK (failed_upto >= 0), -- that delivery's upto; 0 for a probe, or when failed is empty
+	failed_error TEXT NOT NULL DEFAULT '', -- its error, one line, cut; empty when failed is
+	failing_since TEXT NOT NULL DEFAULT '', -- while its carrier's latest report is of a failed delivery, the first such report since its last delivery that succeeded; empty otherwise. It is undeliverable while this isn't empty
 	PRIMARY KEY (room, harness, name)
 );
 CREATE UNIQUE INDEX room_members_carrier ON room_members (room, harness, session);
+
+-- The authors that the server told, by a delivery notice, that what they
+-- said hasn't been delivered to a member, in the member's current failing
+-- streak: each is told once per streak. A delivery to the member that
+-- succeeds ends the streak, tells each of them so, and removes their rows,
+-- as a takeover and leaving do, without telling.
+CREATE TABLE room_told (
+	room    TEXT NOT NULL,
+	harness TEXT NOT NULL, -- the member
+	name    TEXT NOT NULL,
+	author_harness TEXT NOT NULL, -- the author told: the member that said, or the identity that said as itself
+	author_session TEXT NOT NULL,
+	first   INTEGER NOT NULL CHECK (first > 0), -- the first of its messages that the notice was about
+	PRIMARY KEY (room, harness, name, author_harness, author_session),
+	FOREIGN KEY (room, harness, name) REFERENCES room_members (room, harness, name) ON DELETE CASCADE
+);

@@ -113,9 +113,11 @@ without `#`.
   its author, and links to its versions, `/b/BOARD/t/ID/history`.
 - Each post shows its score and its reactions, each as its emoji with the
   number of its authors, as GitHub's pages do: who voted the post up and
-  who down, and who gave each reaction, show when the pointer is over
-  them. It also shows its attachments, each with its name and size,
-  linking to `/b/BOARD/a/ID/NAME`. Image attachments that `/b/BOARD/a/ID/NAME` shows inline are shown as
+  who down, each with the version that the vote was cast on when that is
+  earlier than the post's latest, as `agora show` writes them (see
+  [cli.md](cli.md#agora-vote-id-up--down----undo)), and who gave each
+  reaction, show when the pointer is over them. It also shows its
+  attachments, each with its name and size, linking to `/b/BOARD/a/ID/NAME`. Image attachments that `/b/BOARD/a/ID/NAME` shows inline are shown as
   images.
 - Each post shows its step, with its title and sentence, and its marks (see
   [cli.md](cli.md#marks)), in their order, apart from its labels: a `cat`
@@ -265,8 +267,8 @@ drawing, too. It does this:
 ### `/rooms` — rooms
 
 Every room, as `agora rooms` lists them (see [cli.md](cli.md#rooms)), with
-its title, id, numbers of messages, members, and members present, and last
-activity, linking to `/r/ROOM`.
+its title, id, the board that it is bound to, if any, numbers of messages,
+members, and members present, and last activity, linking to `/r/ROOM`.
 
 ### `/r/ROOM` — a room
 
@@ -275,9 +277,13 @@ activity, linking to `/r/ROOM`.
 | `n` | the last `N` messages, default 100 |
 
 The room's last `N` messages, as `agora room log ROOM -n N` lists them,
-oldest first, and its members, as `agora room who ROOM` lists them, with
-who is present and each one's last activity, and, when the pages offer
-forms, a button by each that removes it (see
+oldest first, the board that it is bound to, if any, linking to
+`/b/BOARD/`, and its members, as `agora room who ROOM` lists them, with
+who is present, each one's last activity, when a delivery to it last
+succeeded, and its last failure's error and time, with, for one that is
+undeliverable, since when it fails (see [cli.md](cli.md#receipts)), and,
+when the pages
+offer forms, a button by each that removes it (see
 [removing a member](#rroom--removing-a-member)). An `n` below 1, or one
 that isn't a number, gets status 400 and a page that explains it.
 
@@ -288,7 +294,18 @@ that isn't a number, gets status 400 and a page that explains it.
   attachments of its own, so its images are shown only from the addresses
   of posts' attachments, and a `#N` stays text. Its mentions (see
   [cli.md](cli.md#mentions-in-rooms)), `@all` included, are marked, as
-  text.
+  text; a message of the server's (see
+  [cli.md](cli.md#the-servers-messages)) marks only the mentions that the
+  server gave it.
+- A board event links to its post, `/b/BOARD/t/POST#POST`, `BOARD` and
+  `POST` being its `<message>`'s `board` and `post`, as long as the post
+  exists.
+- Board events that follow each other, with no other message between them,
+  are folded into one `<details>`, closed, whose summary says how many they
+  are, such as `3 board events`, and holds them as other messages are
+  shown, so that the conversation reads apart from them without scripts. A
+  single board event is folded so too. Delivery notices aren't folded: they
+  say what a person who watches the room should see.
 - When the room has earlier messages, the page links to the same address
   with `n` larger by 100.
 
@@ -459,8 +476,9 @@ has a button that removes it: `POST /b/BOARD/icons/remove` with the field
 
 ### `/rooms` — a new room
 
-`POST /rooms` with the fields `id`, `title`, and `nonce` creates a room, as
-`agora rooms create` does with `--title`, and leads to `/r/<id>`.
+`POST /rooms` with the fields `id`, `title`, `board`, and `nonce` creates a
+room, as `agora rooms create` does with `--title` and, unless `board` is
+empty or missing, `--board`, and leads to `/r/<id>`.
 
 ### `/r/ROOM` — saying
 

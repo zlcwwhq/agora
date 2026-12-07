@@ -15,8 +15,9 @@ commands use the socket; scripts use `agora daemon status --json`.
   by `\n`, and reads one answer, a JSON object on one line ended by `\n`;
   the daemon then closes the connection. A request of more than 1 MiB, or
   that isn't complete within 10 seconds of connecting, is closed without an
-  answer; a command waits at most 10 seconds for an answer, and fails
-  without one, as without a daemon.
+  answer; a command waits at most 10 seconds for an answer, or a minute for
+  that of a `join` with `probe`, below, and fails without one, as without a
+  daemon.
 - Every request and every answer has `"daemon": 1`, the version of what
   this file specifies, which a change that an earlier daemon or command
   would misunderstand increments.
@@ -26,7 +27,7 @@ commands use the socket; scripts use `agora daemon status --json`.
 | Request | Answer |
 |---|---|
 | `{"daemon": 1, "op": "hello"}` | `{"daemon": 1, "agora": VERSION}` |
-| `{"daemon": 1, "op": "join", "join": <handed>}` | `{"daemon": 1, "agora": VERSION, "join": <join>}` |
+| `{"daemon": 1, "op": "join", "join": <handed>, "probe": true}` | `{"daemon": 1, "agora": VERSION, "join": <join>}` |
 | `{"daemon": 1, "op": "status"}` | `{"daemon": 1, "agora": VERSION, "joins": [<join>, ...]}` |
 
 - `VERSION` is the daemon's version, as `agora --version` prints it, without
@@ -37,6 +38,26 @@ commands use the socket; scripts use `agora daemon status --json`.
   join in its file and started it, with the join as `agora daemon status`
   shows it, `<join>` (see [cli.md](cli.md#shapes)). A join of the same
   `server`, `room`, and `member` as one that it runs replaces that one.
+- `probe`, true or left out, asks the daemon to deliver the join's probe
+  first, as `agora room join` would (see
+  [cli.md](cli.md#agora-room-join-room---name-name---deliver-mode---session-id---all---resume---no-probe---detach)),
+  with its own environment and programs, and to report its result to the
+  server for the member. The daemon gives the probe at most 45 seconds,
+  after which it counts as refused, so that it answers within the
+  command's minute. If the harness refuses it, the daemon keeps nothing,
+  leaves a join of the same member that it runs as it was, and answers as
+  for a request that fails, its `MESSAGE` saying that the probe was
+  refused and the harness's error, which join says. Otherwise it keeps and
+  starts the join, and answers, as without `probe`; a command that gave up
+  meanwhile leaves it so, as `agora room join --detach` then says to join
+  again, which replaces it, or to leave, which stops it. A daemon that
+  doesn't know `probe` refuses a request with it, as one with a key that
+  it doesn't know, and join then says to start the daemon again; `agora
+  room join --detach --no-probe` leaves `probe` out.
+- The daemon reports each delivery's result to the server, as join does
+  (see [cli.md](cli.md#receipts)), writing a report that fails to its
+  standard error and going on. It makes no probe for the joins that it
+  runs again from its file.
 - `status` asks for the joins that it runs, as `agora daemon status` prints
   them.
 - A request that fails is answered `{"daemon": 1, "agora": VERSION,

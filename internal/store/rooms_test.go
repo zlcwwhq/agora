@@ -53,7 +53,7 @@ func TestUpgradeFromV080(t *testing.T) {
 		t.Errorf("upgraded schema:\n%s\nnew schema:\n%s", got, want)
 	}
 	for _, table := range []string{"rooms", "room_messages", "room_mentions", "room_members"} {
-		if !strings.Contains(got, "version 8\n") || !strings.Contains(got, "table "+table+"\n") {
+		if !strings.Contains(got, "version 9\n") || !strings.Contains(got, "table "+table+"\n") {
 			t.Errorf("the upgraded database lacks %s:\n%s", table, got)
 		}
 	}

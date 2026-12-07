@@ -698,7 +698,7 @@ func TestUpgradeFromV073(t *testing.T) {
 	if got != want {
 		t.Errorf("upgraded schema:\n%s\nnew schema:\n%s", got, want)
 	}
-	if !strings.Contains(got, "version 8\n") || !strings.Contains(got, "table marks\n") {
+	if !strings.Contains(got, "version 9\n") || !strings.Contains(got, "table marks\n") {
 		t.Errorf("the upgraded database lacks marks:\n%s", got)
 	}
 
