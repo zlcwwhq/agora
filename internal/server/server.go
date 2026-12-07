@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zlcwwhq/agora/internal/post"
@@ -105,6 +106,27 @@ func Run(ctx context.Context, ln net.Listener, o Options) error {
 		},
 	}
 	srv.RegisterOnShutdown(stopWaits)
+	// A connection on which no request came yet, as a client's transport
+	// may dial and keep unused, is closed once the server shuts down,
+	// rather than after the 5 seconds that net/http waits for it.
+	var mu sync.Mutex
+	fresh := map[net.Conn]bool{}
+	srv.ConnState = func(c net.Conn, st http.ConnState) {
+		mu.Lock()
+		defer mu.Unlock()
+		if st == http.StateNew {
+			fresh[c] = true
+		} else {
+			delete(fresh, c)
+		}
+	}
+	srv.RegisterOnShutdown(func() {
+		mu.Lock()
+		defer mu.Unlock()
+		for c := range fresh {
+			_ = c.Close()
+		}
+	})
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ln) }()
 	select {

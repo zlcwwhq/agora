@@ -90,3 +90,36 @@ func TestShutdownAnswersWaits(t *testing.T) {
 		t.Errorf("the request that waited = %v", err)
 	}
 }
+
+// A connection on which no request came, as a client's transport may dial
+// and keep unused, doesn't keep the server from stopping at once.
+func TestShutdownClosesUnusedConnections(t *testing.T) {
+	st, err := store.Open(filepath.Join(testdir.New(t), "board.db"), time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- Run(ctx, ln, Options{Store: st, Version: "test", Logf: t.Logf}) }()
+	conn, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	time.Sleep(200 * time.Millisecond)
+	stopped := time.Now()
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil || time.Since(stopped) > 3*time.Second {
+			t.Errorf("Run = %v after %v", err, time.Since(stopped))
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the server kept running for a connection without a request")
+	}
+}
