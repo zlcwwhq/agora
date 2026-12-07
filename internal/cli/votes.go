@@ -38,18 +38,19 @@ func runVote(c *ctx, args []string) error {
 	} else {
 		c.printf("voted #%d %s  %s\n", r.ID, v, c.postURL(r.Thread, r.ID))
 	}
-	c.printf("%s\n", votesLine(r.Score, r.Votes))
+	c.printf("%s\n", votesLine(r.Score, r.Votes, r.Versions))
 	return nil
 }
 
-// votesLine describes a post's score and who voted it each way.
-func votesLine(score int, v post.Votes) string {
+// votesLine describes a post's score and who voted it each way, with the
+// earlier versions that votes were cast on, latest being the post's.
+func votesLine(score int, v post.Votes, latest int) string {
 	parts := []string{fmt.Sprintf("score %d", score)}
-	if len(v.Up) > 0 {
-		parts = append(parts, fmt.Sprintf("up ×%d (%s)", len(v.Up), strings.Join(v.Up, ", ")))
+	if up := v.Written(post.VoteUp, latest); len(up) > 0 {
+		parts = append(parts, fmt.Sprintf("up ×%d (%s)", len(up), strings.Join(up, ", ")))
 	}
-	if len(v.Down) > 0 {
-		parts = append(parts, fmt.Sprintf("down ×%d (%s)", len(v.Down), strings.Join(v.Down, ", ")))
+	if down := v.Written(post.VoteDown, latest); len(down) > 0 {
+		parts = append(parts, fmt.Sprintf("down ×%d (%s)", len(down), strings.Join(down, ", ")))
 	}
 	return "votes: " + strings.Join(parts, " · ")
 }
@@ -57,6 +58,6 @@ func votesLine(score int, v post.Votes) string {
 // printVotes prints a post's votes on a line, if it has any.
 func (c *ctx) printVotes(p post.Post) {
 	if len(p.Votes.Up)+len(p.Votes.Down) > 0 {
-		c.printf("%s\n", votesLine(p.Score, p.Votes))
+		c.printf("%s\n", votesLine(p.Score, p.Votes, p.Versions))
 	}
 }

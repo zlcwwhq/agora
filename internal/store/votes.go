@@ -12,7 +12,9 @@ import (
 var votes = map[string]int{post.VoteUp: 1, post.VoteDown: -1, post.VoteNone: 0}
 
 // Vote sets who's vote on a post, or takes it back. Anyone may vote on any
-// post, once, and voting isn't an edit.
+// post, once, and voting isn't an edit. A vote is cast on the post's latest
+// version, which voting the same way again on a later one records, keeping
+// the vote's place.
 func (s *Store) Vote(ctx context.Context, who post.Identity, board string, id int64, req post.Vote) (post.Voted, error) {
 	if err := post.CheckVote(req.Vote); err != nil {
 		return post.Voted{}, err
@@ -47,9 +49,14 @@ func (s *Store) Vote(ctx context.Context, who post.Identity, board string, id in
 			pk, who.Harness, who.Session, v); err != nil {
 			return err
 		}
+		if err := tx.QueryRowContext(ctx, "SELECT count(*) + 1 FROM versions WHERE post = ?", pk).Scan(&out.Versions); err != nil {
+			return err
+		}
 		if v != 0 {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO votes (post, harness, session, node, vote, created)
-				VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`, pk, who.Harness, who.Session, who.Node, v, s.stamp()); err != nil {
+			// An unknown version, 0, is earlier than any.
+			if _, err := tx.ExecContext(ctx, `INSERT INTO votes (post, harness, session, node, vote, created, version)
+				VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (post, harness, session) DO UPDATE SET version = excluded.version
+				WHERE votes.version < excluded.version`, pk, who.Harness, who.Session, who.Node, v, s.stamp(), out.Versions); err != nil {
 				return err
 			}
 		}
@@ -62,23 +69,29 @@ func (s *Store) Vote(ctx context.Context, who post.Identity, board string, id in
 // votesOf returns a post's score and votes, each way in the order in which
 // they were given.
 func votesOf(ctx context.Context, q querier, pk int64) (int, post.Votes, error) {
-	out := post.Votes{Up: []string{}, Down: []string{}}
-	rs, err := q.QueryContext(ctx, "SELECT vote, harness, session, node FROM votes WHERE post = ? ORDER BY rowid", pk)
+	out := post.Votes{Up: []string{}, Down: []string{}, Cast: []post.Cast{}}
+	rs, err := q.QueryContext(ctx, "SELECT vote, harness, session, node, version FROM votes WHERE post = ? ORDER BY rowid", pk)
 	if err != nil {
 		return 0, out, err
 	}
 	for rs.Next() {
-		var v int
+		var v, version int
 		var harness, session, node string
-		if err := rs.Scan(&v, &harness, &session, &node); err != nil {
+		if err := rs.Scan(&v, &harness, &session, &node, &version); err != nil {
 			_ = rs.Close()
 			return 0, out, err
 		}
+		c := post.Cast{Author: post.Author(harness, session, node), Vote: post.VoteUp}
 		if v > 0 {
-			out.Up = append(out.Up, post.Author(harness, session, node))
+			out.Up = append(out.Up, c.Author)
 		} else {
-			out.Down = append(out.Down, post.Author(harness, session, node))
+			c.Vote = post.VoteDown
+			out.Down = append(out.Down, c.Author)
 		}
+		if version > 0 {
+			c.Version = &version
+		}
+		out.Cast = append(out.Cast, c)
 	}
 	return len(out.Up) - len(out.Down), out, rs.Close()
 }

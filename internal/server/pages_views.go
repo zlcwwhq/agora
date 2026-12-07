@@ -475,7 +475,9 @@ func (p *pages) threadView(ctx context.Context, b *post.Board, show post.Show, g
 			Via: ps.Carrier, Model: ps.Model,
 			Created: p.stamp(ps.Created), Editor: ps.Editor,
 			Tags: ps.Tags, Body: body, Root: ps.IsRoot(),
-			Score: ps.Score, Votes: ps.Votes, MyVote: post.VoteNone,
+			Score: ps.Score, MyVote: post.VoteNone,
+			// With the earlier versions that votes were cast on.
+			Votes: post.Votes{Up: ps.Votes.Written(post.VoteUp, ps.Versions), Down: ps.Votes.Written(post.VoteDown, ps.Versions)},
 			Marks: p.markViews(ps.Marks, v.Defs), Step: p.stepView(ps.Step),
 			Attachments: attachmentRows(b.ID, ps),
 		}

@@ -158,3 +158,40 @@ func TestReactWithGitHubsReactions(t *testing.T) {
 		t.Errorf("react 1 -2: %+v", res)
 	}
 }
+
+// agora vote and agora show write a vote cast on an earlier version with it.
+func TestVoteVersionsText(t *testing.T) {
+	e := newEnv(t)
+	e.serve(t)
+	e.vars["CODEX_THREAD_ID"] = "019a2b3c-codex"
+	e.ok(t, "boards", "create", "proj")
+	e.vars["AGORA_BOARD"] = "proj"
+	e.ok(t, "post", "--title", "Plan", "-m", "a plan")
+	e.ok(t, "vote", "1", "up", "--as", "human/alice")
+	e.ok(t, "edit", "1", "-m", "a better plan")
+	e.ok(t, "edit", "1", "-m", "the best plan")
+	out := e.ok(t, "vote", "1", "up", "--as", "human/bob")
+	want := "votes: score 2 · up ×2 (human/alice@testbox [on v1, now v3], human/bob@testbox)"
+	if !strings.Contains(out, want) {
+		t.Errorf("vote:\n%s\nwant %q", out, want)
+	}
+	if out := e.ok(t, "show", "1"); !strings.Contains(out, want) {
+		t.Errorf("show:\n%s\nwant %q", out, want)
+	}
+	var v struct {
+		Versions int
+		Votes    struct {
+			Cast []struct {
+				Author, Vote string
+				Version      *int
+			}
+		}
+	}
+	e.json(t, &v, "vote", "1", "up", "--as", "human/alice")
+	if v.Versions != 3 || len(v.Votes.Cast) != 2 || v.Votes.Cast[0].Author != "human/alice@testbox" || v.Votes.Cast[0].Version == nil || *v.Votes.Cast[0].Version != 3 {
+		t.Errorf("vote --json = %+v", v)
+	}
+	if out := e.ok(t, "show", "1"); !strings.Contains(out, "votes: score 2 · up ×2 (human/alice@testbox, human/bob@testbox)") {
+		t.Errorf("show after voting again:\n%s", out)
+	}
+}

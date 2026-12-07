@@ -52,7 +52,7 @@ func TestAPIVotes(t *testing.T) {
 	}
 	// The shapes carry them, as cli.md writes them.
 	_, _, show := raw("GET", "/api/boards/b/posts/1", "", "")
-	for _, want := range []string{`"locked":false,"score":1}`, `"reactions":[],"score":1,"votes":{"up":["codex/019a2b3c@gpu"],"down":[]},`} {
+	for _, want := range []string{`"locked":false,"score":1}`, `"reactions":[],"score":1,"votes":{"up":["codex/019a2b3c@gpu"],"down":[],"cast":[{"author":"codex/019a2b3c@gpu","vote":"up","version":1}]},`} {
 		if !strings.Contains(show, want) {
 			t.Errorf("show lacks %s: %s", want, show)
 		}
@@ -61,7 +61,8 @@ func TestAPIVotes(t *testing.T) {
 		t.Errorf("threads lack the score: %s", list)
 	}
 	if code, _, body := raw("POST", "/api/boards/b/posts/1/votes", alice.Header(), `{"vote": "down"}`); code != 200 ||
-		!strings.Contains(body, `{"id":1,"thread":1,"score":0,"votes":{"up":["codex/019a2b3c@gpu"],"down":["human/alice@laptop"]}}`) {
+		!strings.Contains(body, `{"id":1,"thread":1,"score":0,"versions":1,"votes":{"up":["codex/019a2b3c@gpu"],"down":["human/alice@laptop"],`+
+			`"cast":[{"author":"codex/019a2b3c@gpu","vote":"up","version":1},{"author":"human/alice@laptop","vote":"down","version":1}]}}`) {
 		t.Errorf("POST votes = %d %s", code, body)
 	}
 
